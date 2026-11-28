@@ -63,6 +63,17 @@ public class OpenRouterChatRequest
     [JsonPropertyName("max_tokens")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? MaxTokens { get; set; }
+
+    // Streaming'de son parçada usage (token, cost) bilgisinin gelmesini ister.
+    [JsonPropertyName("usage")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OpenRouterUsageOptions? Usage { get; set; }
+}
+
+public class OpenRouterUsageOptions
+{
+    [JsonPropertyName("include")]
+    public bool Include { get; set; } = true;
 }
 
 public class OpenRouterChatResponse
@@ -111,7 +122,53 @@ public class OpenRouterChatResult
     public int CompletionTokens { get; set; }
     public int TotalTokens { get; set; }
     public decimal? Cost { get; set; }
+
+    // Yalnızca streaming'de dolar.
+    public int? LatencyMs { get; set; }
+    public int? TimeToFirstTokenMs { get; set; }
 }
+
+// Streaming: POST /chat/completions (stream: true) cevabındaki her "data:" satırı
+public class OpenRouterStreamChunk
+{
+    [JsonPropertyName("model")]
+    public string? Model { get; set; }
+
+    [JsonPropertyName("choices")]
+    public List<OpenRouterStreamChoice>? Choices { get; set; }
+
+    [JsonPropertyName("usage")]
+    public OpenRouterUsage? Usage { get; set; }
+
+    // Akış ortasında hata olursa OpenRouter bu alanı doldurur (finish_reason = "error").
+    [JsonPropertyName("error")]
+    public System.Text.Json.JsonElement? Error { get; set; }
+}
+
+public class OpenRouterStreamChoice
+{
+    [JsonPropertyName("delta")]
+    public OpenRouterStreamDeltaContent? Delta { get; set; }
+
+    [JsonPropertyName("finish_reason")]
+    public string? FinishReason { get; set; }
+}
+
+public class OpenRouterStreamDeltaContent
+{
+    [JsonPropertyName("content")]
+    public string? Content { get; set; }
+}
+
+// StreamChatAsync'in dışarıya verdiği olaylar
+public abstract record OpenRouterStreamEvent;
+
+/// <summary>Modelden gelen yeni metin parçası.</summary>
+public sealed record OpenRouterStreamDelta(string Text) : OpenRouterStreamEvent;
+
+/// <summary>Akış bitti: birleşmiş cevap, usage, süre ve ilk token süresi.</summary>
+public sealed record OpenRouterStreamCompleted(OpenRouterChatResult Result) : OpenRouterStreamEvent;
+
 // Anahtar bilgisi: GET /key (kredi harcamaz, anahtarın geçerliliğini kontrol etmek için)
 public class OpenRouterKeyResponse
 {
