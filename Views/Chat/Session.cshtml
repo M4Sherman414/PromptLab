@@ -50,6 +50,7 @@
         <span><i class="bi bi-box-arrow-in-right"></i> <strong data-total="input">0</strong> input tokens</span>
         <span><i class="bi bi-box-arrow-right"></i> <strong data-total="output">0</strong> output tokens</span>
         <span><i class="bi bi-stopwatch"></i> avg latency <strong data-total="latency">0</strong> ms</span>
+        <span title="Time to first token: ilk parçanın gelme süresi"><i class="bi bi-lightning-charge"></i> avg TTFT <strong data-total="ttft">–</strong> ms</span>
         <span><i class="bi bi-currency-dollar"></i> cost <strong data-total="cost">0</strong></span>
     </div>
 
@@ -101,7 +102,10 @@
         </div>
     </div>
 
+    @* JavaScript açıkken mesaj data-stream-url'e gider ve cevap akış halinde gelir.
+       JavaScript kapalıysa form SendMessage'a normal POST ile gönderilir. *@
     <form asp-action="SendMessage" asp-route-id="@Model.Id" method="post" class="chat-input" id="chat-form"
+          data-stream-url="@Url.Action("StreamMessage", new { id = Model.Id })"
           data-autosend="@(string.IsNullOrEmpty(pendingPrompt) ? "false" : "true")">
         <textarea name="prompt" id="chat-prompt" class="form-control" rows="1" maxlength="20000"
                   placeholder="Mesajınızı yazın… (Enter: gönder, Shift+Enter: yeni satır)"

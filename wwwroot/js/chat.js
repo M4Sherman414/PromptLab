@@ -1,7 +1,10 @@
 // Sohbet sayfası (Views/Chat/Session.cshtml)
 //
-// - Kullanıcının mesajı hemen ekranda görünür, ardından cevap gelene kadar "yazıyor…" gösterilir.
-// - Mesaj fetch ile gönderilir; sunucu model cevabını _ChatMessage partial view'ı olarak HTML döner.
+// - Kullanıcının mesajı hemen ekranda görünür, ilk parça gelene kadar "yazıyor…" gösterilir.
+// - Mesaj fetch ile StreamMessage'a POST edilir; sunucu cevabı Server-Sent Events olarak akıtır:
+//     delta → metin parçası balona eklenir
+//     done  → sunucunun render ettiği _ChatMessage (metriklerle) geçici balonun yerine geçer
+//     error → balonlar kaldırılır, mesaj kutuya geri konur, hata gösterilir (sunucu hiçbir şey kaydetmedi)
 // - Enter gönderir, Shift+Enter yeni satır açar.
 // - Sohbet toplamlarını (tokens, latency, cost) ve input token artışını hesaplar.
 // JavaScript kapalıysa form normal POST ile çalışmaya devam eder.
@@ -24,6 +27,7 @@
     const title = document.getElementById("chat-title");
     const summary = document.getElementById("chat-summary");
 
+    const streamUrl = form.dataset.streamUrl;
     const numberFormat = new Intl.NumberFormat("tr-TR");
     let busy = false;
 
@@ -60,6 +64,7 @@
     function updateMetrics() {
         const rows = messages.querySelectorAll(".chat-metrics[data-input-tokens]");
         let input = 0, output = 0, latency = 0, cost = 0, previousInput = null;
+        let ttftSum = 0, ttftCount = 0;
 
         rows.forEach(function (row) {
             const inTokens = parseInt(row.dataset.inputTokens, 10) || 0;
@@ -67,6 +72,11 @@
             output += parseInt(row.dataset.outputTokens, 10) || 0;
             latency += parseInt(row.dataset.latencyMs, 10) || 0;
             cost += parseFloat(row.dataset.cost) || 0;
+            // TTFT yalnızca akışla gelen cevaplarda vardır; eski cevaplar ortalamaya katılmaz.
+            if (row.dataset.ttftMs) {
+                ttftSum += parseInt(row.dataset.ttftMs, 10) || 0;
+                ttftCount++;
+            }
 
             const delta = row.querySelector(".chat-input-delta");
             if (delta) {
@@ -84,6 +94,7 @@
         set("input", numberFormat.format(input));
         set("output", numberFormat.format(output));
         set("latency", numberFormat.format(rows.length ? Math.round(latency / rows.length) : 0));
+        set("ttft", ttftCount ? numberFormat.format(Math.round(ttftSum / ttftCount)) : "–");
         set("cost", "$" + cost.toFixed(6).replace(/\.?0+$/, "") );
     }
 
@@ -105,6 +116,63 @@
         return row;
     }
 
+    // Akış sırasında dolan geçici asistan balonu. Akış bitince sunucunun gönderdiği partial yerine geçer.
+    function createStreamingRow() {
+        const row = document.createElement("div");
+        row.className = "chat-row chat-row-assistant chat-streaming";
+        const bubble = document.createElement("div");
+        bubble.className = "chat-bubble";
+        const author = document.createElement("div");
+        author.className = "chat-author";
+        author.textContent = typing.querySelector(".chat-author").textContent;
+        const content = document.createElement("div");
+        content.className = "chat-content";
+        bubble.append(author, content);
+        row.appendChild(bubble);
+        return { row: row, content: content };
+    }
+
+    // Kullanıcı yukarı kaydırıp eski mesajları okuyorsa akış onu aşağı çekmesin.
+    function isNearBottom() {
+        return messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
+    }
+
+    // fetch cevabının gövdesini Server-Sent Events olarak okur.
+    // Her olay "event: ad\ndata: {json}\n\n" biçimindedir.
+    async function readEventStream(response, onEvent) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+            const { value, done } = await reader.read();
+            if (done) {
+                break;
+            }
+            buffer += decoder.decode(value, { stream: true }).replace(/\r/g, "");
+
+            let separator;
+            while ((separator = buffer.indexOf("\n\n")) !== -1) {
+                const block = buffer.slice(0, separator);
+                buffer = buffer.slice(separator + 2);
+
+                let name = "message";
+                const dataLines = [];
+                block.split("\n").forEach(function (line) {
+                    if (line.startsWith("event:")) {
+                        name = line.slice(6).trim();
+                    } else if (line.startsWith("data:")) {
+                        dataLines.push(line.slice(5).trimStart());
+                    }
+                });
+
+                if (dataLines.length) {
+                    onEvent(name, JSON.parse(dataLines.join("\n")));
+                }
+            }
+        }
+    }
+
     async function send() {
         const text = prompt.value.trim();
         if (busy || !text) {
@@ -121,16 +189,23 @@
         prompt.value = "";
         autoResize();
 
-        // 2) Ardından model cevabı beklenirken "yazıyor…" gösterilir.
+        // 2) İlk parça gelene kadar "yazıyor…" gösterilir.
         setBusy(true);
 
+        let streaming = null;
+        let finished = false;
+
         try {
-            const response = await fetch(form.action, {
+            const response = await fetch(streamUrl, {
                 method: "POST",
                 body: body,
-                headers: { "X-Requested-With": "XMLHttpRequest" }
+                headers: {
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Accept": "text/event-stream"
+                }
             });
 
+            // Akış başlamadan oluşan hatalar (boş mesaj, anahtar yok...) JSON olarak gelir.
             if (!response.ok) {
                 let data = null;
                 try { data = await response.json(); } catch (e) { /* JSON değil */ }
@@ -143,21 +218,53 @@
                 throw new Error((data && data.error) || "Mesaj gönderilemedi (" + response.status + ").");
             }
 
-            // 3) Sunucu yalnızca asistan cevabını (_ChatMessage partial) döner; "yazıyor…" balonunun yerine geçer.
-            const html = await response.text();
-            typing.insertAdjacentHTML("beforebegin", html);
+            // 3) Parçalar geldikçe balon dolar.
+            await readEventStream(response, function (name, data) {
+                if (name === "delta") {
+                    if (!streaming) {
+                        streaming = createStreamingRow();
+                        typing.classList.add("d-none");
+                        messages.insertBefore(streaming.row, typing);
+                    }
+                    const follow = isNearBottom();
+                    streaming.content.append(data.text);
+                    if (follow) {
+                        scrollToBottom();
+                    }
+                } else if (name === "done") {
+                    finished = true;
+                    // Kaydedilen cevap (metriklerle) geçici balonun yerine geçer.
+                    if (streaming) {
+                        streaming.row.insertAdjacentHTML("beforebegin", data.html);
+                        streaming.row.remove();
+                        streaming = null;
+                    } else {
+                        typing.insertAdjacentHTML("beforebegin", data.html);
+                    }
 
-            // İlk mesajdan sonra sunucu başlığı mesajdan üretir; sayfada da güncellenir.
-            if (title.textContent.trim() === "Yeni sohbet") {
-                const singleLine = text.split(/\s+/).join(" ");
-                title.textContent = singleLine.length <= 60 ? singleLine : singleLine.slice(0, 57) + "...";
-                document.title = title.textContent + " - PROMPT Lab";
+                    if (data.title) {
+                        title.textContent = data.title;
+                        document.title = data.title + " - PROMPT Lab";
+                    }
+                    updateMetrics();
+                } else if (name === "error") {
+                    finished = true;
+                    if (data.redirectUrl) {
+                        window.location.href = data.redirectUrl;
+                    }
+                    throw new Error(data.message || "Cevap alınamadı.");
+                }
+            });
+
+            if (!finished) {
+                throw new Error("Bağlantı cevap tamamlanmadan kesildi. Lütfen tekrar deneyin.");
             }
-
-            updateMetrics();
         } catch (err) {
-            // İstek başarısızsa sunucu mesajı kaydetmemiştir: balon kaldırılır,
+            // Akış tamamlanmadıysa sunucu mesajı kaydetmemiştir: balonlar kaldırılır,
             // metin kutuya geri konur, kullanıcı tekrar deneyebilir.
+            if (streaming) {
+                streaming.row.remove();
+            }
             userRow.remove();
             if (!messages.querySelector(".chat-row:not(#chat-typing)")) {
                 empty.classList.remove("d-none");

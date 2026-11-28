@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using PromptLab.Data;
 using PromptLab.Models;
@@ -6,6 +7,19 @@ using PromptLab.Models;
 namespace PromptLab.Services;
 
 public record ChatTurnResult(ChatMessage UserMessage, ChatMessage AssistantMessage);
+
+/// <summary>Gönderilmeye hazır bir sohbet turu: oturum, çözülmüş anahtar ve modele gidecek mesajlar.</summary>
+public record ChatTurn(
+    ChatSession Session,
+    string ApiKey,
+    string Prompt,
+    IReadOnlyList<OpenRouterMessage> RequestMessages);
+
+public abstract record ChatStreamEvent;
+
+public sealed record ChatStreamDelta(string Text) : ChatStreamEvent;
+
+public sealed record ChatStreamCompleted(ChatTurnResult Turn) : ChatStreamEvent;
 
 public class MissingApiKeyException : InvalidOperationException
 {
@@ -110,7 +124,30 @@ public class ChatService
         return session;
     }
 
+    /// <summary>
+    /// Akışsız gönderim. JavaScript kapalıyken formun normal POST'u bunu kullanır.
+    /// </summary>
     public async Task<ChatTurnResult> SendMessageAsync(
+        int sessionId,
+        string userId,
+        string userPrompt,
+        CancellationToken ct = default)
+    {
+        var turn = await PrepareTurnAsync(sessionId, userId, userPrompt, ct);
+
+        var stopwatch = Stopwatch.StartNew();
+        var result = await _client.ChatAsync(turn.ApiKey, turn.Session.ModelCatalog!.OpenRouterModelId, turn.RequestMessages, ct);
+        stopwatch.Stop();
+        result.LatencyMs = (int)stopwatch.ElapsedMilliseconds;
+
+        return await SaveTurnAsync(turn, result, ct);
+    }
+
+    /// <summary>
+    /// Mesaj göndermeden önceki kontroller: oturum kullanıcıya ait mi, mesaj boş mu, API anahtarı var mı.
+    /// Akış başlamadan çağrılır; böylece bu hatalar normal HTTP cevabı (404, 409...) olarak dönebilir.
+    /// </summary>
+    public async Task<ChatTurn> PrepareTurnAsync(
         int sessionId,
         string userId,
         string userPrompt,
@@ -138,18 +175,48 @@ public class ChatService
         }
 
         var trimmedPrompt = userPrompt.Trim();
-        var requestMessages = BuildOpenRouterMessages(session, trimmedPrompt);
+        return new ChatTurn(session, apiKey, trimmedPrompt, BuildOpenRouterMessages(session, trimmedPrompt));
+    }
 
-        var stopwatch = Stopwatch.StartNew();
-        var result = await _client.ChatAsync(apiKey, session.ModelCatalog.OpenRouterModelId, requestMessages, ct);
-        stopwatch.Stop();
+    /// <summary>
+    /// Cevabı parça parça döner. Akış başarıyla biterse kullanıcı mesajı ve cevap kaydedilir,
+    /// en sonda <see cref="ChatStreamCompleted"/> gelir.
+    /// Akış hatayla biterse ya da kullanıcı sayfadan ayrılırsa hiçbir şey kaydedilmez;
+    /// kullanıcı aynı mesajı tekrar gönderebilir.
+    /// </summary>
+    public async IAsyncEnumerable<ChatStreamEvent> StreamTurnAsync(
+        ChatTurn turn,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        await foreach (var streamEvent in _client.StreamChatAsync(
+                           turn.ApiKey, turn.Session.ModelCatalog!.OpenRouterModelId, turn.RequestMessages, ct: ct))
+        {
+            switch (streamEvent)
+            {
+                case OpenRouterStreamDelta delta:
+                    yield return new ChatStreamDelta(delta.Text);
+                    break;
+
+                case OpenRouterStreamCompleted completed:
+                    // Cevap üretildi ve ücretlendirildi: kullanıcı tam bu anda sayfadan ayrılsa bile kaydedilir.
+                    var saved = await SaveTurnAsync(turn, completed.Result, CancellationToken.None);
+                    yield return new ChatStreamCompleted(saved);
+                    break;
+            }
+        }
+    }
+
+    private async Task<ChatTurnResult> SaveTurnAsync(ChatTurn turn, OpenRouterChatResult result, CancellationToken ct)
+    {
+        var session = turn.Session;
+        var model = session.ModelCatalog!;
 
         var userCreatedAt = DateTime.UtcNow;
         var userMessage = new ChatMessage
         {
             ChatSessionId = session.Id,
             Role = ChatRole.User,
-            Content = trimmedPrompt,
+            Content = turn.Prompt,
             CreatedAt = userCreatedAt
         };
 
@@ -160,7 +227,7 @@ public class ChatService
         }
 
         var estimatedCost = result.Cost
-            ?? CalculateEstimatedCost(session.ModelCatalog, result.PromptTokens, result.CompletionTokens);
+            ?? CalculateEstimatedCost(model, result.PromptTokens, result.CompletionTokens);
 
         var assistantMessage = new ChatMessage
         {
@@ -169,14 +236,15 @@ public class ChatService
             Content = result.Content,
             InputTokens = result.PromptTokens,
             OutputTokens = result.CompletionTokens,
-            LatencyMs = (int)stopwatch.ElapsedMilliseconds,
+            LatencyMs = result.LatencyMs,
+            TimeToFirstTokenMs = result.TimeToFirstTokenMs,
             EstimatedCost = estimatedCost,
             CreatedAt = assistantCreatedAt
         };
 
         if (session.Messages.Count == 0 && session.Title == "Yeni sohbet")
         {
-            session.Title = BuildTitle(trimmedPrompt);
+            session.Title = BuildTitle(turn.Prompt);
         }
 
         session.UpdatedAt = assistantCreatedAt;

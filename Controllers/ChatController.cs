@@ -1,6 +1,12 @@
+using System.Net;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Rendering;
+using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.AspNetCore.Mvc.ViewEngines;
 using PromptLab.Filters;
 using PromptLab.Models;
 using PromptLab.Models.ViewModels;
@@ -15,17 +21,28 @@ public class ChatController : Controller
     private readonly ComparisonService _comparison;
     private readonly ApiKeyService _apiKeys;
     private readonly UserManager<ApplicationUser> _userManager;
+    private readonly ICompositeViewEngine _viewEngine;
+    private readonly IWebHostEnvironment _env;
+    private readonly ILogger<ChatController> _logger;
+
+    private static readonly JsonSerializerOptions SseJson = new(JsonSerializerDefaults.Web);
 
     public ChatController(
         ChatService chat,
         ComparisonService comparison,
         ApiKeyService apiKeys,
-        UserManager<ApplicationUser> userManager)
+        UserManager<ApplicationUser> userManager,
+        ICompositeViewEngine viewEngine,
+        IWebHostEnvironment env,
+        ILogger<ChatController> logger)
     {
         _chat = chat;
         _comparison = comparison;
         _apiKeys = apiKeys;
         _userManager = userManager;
+        _viewEngine = viewEngine;
+        _env = env;
+        _logger = logger;
     }
 
     private string CurrentUserId => _userManager.GetUserId(User)!;
@@ -200,7 +217,9 @@ public class ChatController : Controller
         }
         catch (HttpRequestException ex)
         {
-            var errorMessage = $"OpenRouter isteği başarısız oldu: {ex.Message}";
+            var errorMessage = ex is OpenRouterException
+                ? ex.Message
+                : $"OpenRouter isteği başarısız oldu: {ex.Message}";
             if (isAjax)
             {
                 return StatusCode(StatusCodes.Status502BadGateway, new { error = errorMessage });
@@ -210,6 +229,172 @@ public class ChatController : Controller
         }
 
         return RedirectToAction(nameof(Session), new { id });
+    }
+
+    /// <summary>
+    /// Mesajı gönderir ve model cevabını Server-Sent Events (text/event-stream) olarak akıtır.
+    /// Tarayıcı tarafı (chat.js) isteği fetch ile POST eder; EventSource kullanılmaz çünkü
+    /// yalnızca GET isteği atabilir ve anti-forgery token gönderemez.
+    ///
+    /// Olaylar:
+    ///   event: delta  data: {"text": "..."}                         her metin parçası
+    ///   event: done   data: {"html": "...", "title": "...", ...}    cevap kaydedildi
+    ///   event: error  data: {"message": "...", "status": 429, ...}  akış hatayla bitti, hiçbir şey kaydedilmedi
+    ///
+    /// Akış başlamadan oluşan hatalar (boş mesaj, sohbet yok, anahtar yok) SendMessage ile aynı
+    /// şekilde JSON ve HTTP durum kodu olarak döner.
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [RequireApiKey]
+    public async Task<IActionResult> StreamMessage(int id, string prompt, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(prompt))
+        {
+            return BadRequest(new { error = "Boş mesaj gönderilemez." });
+        }
+
+        // Yalnızca geliştirme ortamında: "/hata 429" gibi bir mesaj, OpenRouter'a gitmeden o hatayı
+        // gösterir. Gösterimde hata mesajlarını kota beklemeden sergilemek için.
+        if (_env.IsDevelopment() && TryParseSimulatedError(prompt, out var simulatedStatus))
+        {
+            StartEventStream();
+            await WriteSseAsync("delta", new { text = "(Geliştirme ortamı: hata simülasyonu) " }, ct);
+            await WriteErrorEventAsync(OpenRouterException.FromStatus(simulatedStatus), id, ct);
+            return new EmptyResult();
+        }
+
+        ChatTurn turn;
+        try
+        {
+            turn = await _chat.PrepareTurnAsync(id, CurrentUserId, prompt, ct);
+        }
+        catch (MissingApiKeyException ex)
+        {
+            return Conflict(new { error = ex.Message, redirectUrl = Url.Action("Index", "ApiKey") });
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound(new { error = "Sohbet bulunamadı." });
+        }
+
+        StartEventStream();
+
+        try
+        {
+            await foreach (var streamEvent in _chat.StreamTurnAsync(turn, ct))
+            {
+                switch (streamEvent)
+                {
+                    case ChatStreamDelta delta:
+                        await WriteSseAsync("delta", new { text = delta.Text }, ct);
+                        break;
+
+                    case ChatStreamCompleted completed:
+                        var assistant = completed.Turn.AssistantMessage;
+                        ViewData["ModelName"] = turn.Session.ModelCatalog?.DisplayName;
+                        var html = await RenderPartialToStringAsync("_ChatMessage", assistant);
+
+                        await WriteSseAsync("done", new
+                        {
+                            html,
+                            title = turn.Session.Title,
+                            latencyMs = assistant.LatencyMs,
+                            timeToFirstTokenMs = assistant.TimeToFirstTokenMs
+                        }, ct);
+                        break;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            // Kullanıcı sayfadan ayrıldı; yazılacak kimse yok.
+        }
+        catch (OpenRouterException ex)
+        {
+            _logger.LogWarning(ex, "OpenRouter akış hatası ({Status}, ortada: {MidStream}): {Detail}",
+                ex.StatusCode, ex.IsMidStream, ex.Detail);
+            await WriteErrorEventAsync(ex, id, ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Sohbet akışında beklenmeyen hata (oturum {SessionId}).", id);
+            await WriteErrorEventAsync(
+                new OpenRouterException("Cevap alınırken beklenmeyen bir hata oluştu. Lütfen tekrar deneyin.", null),
+                id, ct);
+        }
+
+        return new EmptyResult();
+    }
+
+    private void StartEventStream()
+    {
+        Response.StatusCode = StatusCodes.Status200OK;
+        Response.ContentType = "text/event-stream; charset=utf-8";
+        Response.Headers.CacheControl = "no-cache";
+        Response.Headers["X-Accel-Buffering"] = "no"; // Ters vekil (nginx) arkasında tamponlamayı kapatır.
+        HttpContext.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+    }
+
+    private async Task WriteSseAsync(string eventName, object data, CancellationToken ct)
+    {
+        // JSON tek satırdır (satır sonları kaçışlanır), bu yüzden tek bir "data:" satırı yeterli.
+        var json = JsonSerializer.Serialize(data, SseJson);
+        await Response.WriteAsync($"event: {eventName}\ndata: {json}\n\n", ct);
+        await Response.Body.FlushAsync(ct);
+    }
+
+    private async Task WriteErrorEventAsync(OpenRouterException ex, int sessionId, CancellationToken ct)
+    {
+        string? redirectUrl = null;
+        if (ex.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            _apiKeys.ForgetCheck(CurrentUserId);
+            redirectUrl = Url.Action("Index", "ApiKey",
+                new { returnUrl = Url.Action(nameof(Session), new { id = sessionId }) });
+        }
+
+        try
+        {
+            await WriteSseAsync("error", new
+            {
+                message = ex.Message,
+                status = (int?)ex.StatusCode,
+                redirectUrl
+            }, ct);
+        }
+        catch (Exception writeEx) when (writeEx is OperationCanceledException or IOException)
+        {
+            // Bağlantı kapanmış; hata mesajı iletilemez.
+        }
+    }
+
+    private async Task<string> RenderPartialToStringAsync(string viewName, object model)
+    {
+        var viewResult = _viewEngine.FindView(ControllerContext, viewName, isMainPage: false);
+        if (!viewResult.Success)
+        {
+            throw new InvalidOperationException($"'{viewName}' partial view'ı bulunamadı.");
+        }
+
+        ViewData.Model = model;
+        await using var writer = new StringWriter();
+        var viewContext = new ViewContext(ControllerContext, viewResult.View, ViewData, TempData, writer, new HtmlHelperOptions());
+        await viewResult.View.RenderAsync(viewContext);
+        return writer.ToString();
+    }
+
+    private static bool TryParseSimulatedError(string prompt, out HttpStatusCode status)
+    {
+        status = default;
+        var parts = prompt.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 2 && parts[0] == "/hata" && int.TryParse(parts[1], out var code) && code is >= 400 and <= 599)
+        {
+            status = (HttpStatusCode)code;
+            return true;
+        }
+
+        return false;
     }
 
     [HttpPost]

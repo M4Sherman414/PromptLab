@@ -132,6 +132,19 @@
     40% { opacity: 1; }
 }
 
+/* Akış sırasında cevabın sonunda yanıp sönen imleç */
+.chat-streaming .chat-content::after {
+    content: "▍";
+    margin-left: 1px;
+    color: #6c757d;
+    animation: chat-cursor 1s steps(2) infinite;
+}
+
+@keyframes chat-cursor {
+    0% { opacity: 1; }
+    100% { opacity: 0; }
+}
+
 @media (max-width: 576px) {
     .chat-bubble {
         max-width: 92%;
