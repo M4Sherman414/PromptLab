@@ -31,7 +31,7 @@ public class ChatController : Controller
         return View(sessions);
     }
 
-    // Yeni sohbet ekranı artık ana sayfa (Home/Index). Eski adres oraya yönlenir.
+
     [HttpGet]
     public IActionResult Create() => RedirectToAction("Index", "Home");
 
@@ -80,8 +80,7 @@ public class ChatController : Controller
     [RequireApiKey]
     public async Task<IActionResult> SendMessage(int id, string prompt, CancellationToken ct)
     {
-        // Sohbet sayfasındaki JavaScript isteği AJAX ile gönderir ve cevabı
-        // sayfayı yenilemeden ekler. JavaScript kapalıysa normal form akışı çalışır.
+
         var isAjax = RequireApiKeyFilter.IsAjax(Request);
 
         if (string.IsNullOrWhiteSpace(prompt))
@@ -102,9 +101,9 @@ public class ChatController : Controller
 
             if (isAjax)
             {
-                // Servis oturumu takip ettiği için EF, ChatSession bağlantısını kendisi doldurur.
+
                 ViewData["ModelName"] = turn.AssistantMessage.ChatSession?.ModelCatalog?.DisplayName;
-                // Kullanıcının mesajı tarayıcıda zaten gösterildi; yalnızca model cevabı döner.
+
                 return PartialView("_ChatMessage", turn.AssistantMessage);
             }
         }
@@ -124,7 +123,7 @@ public class ChatController : Controller
         }
         catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
         {
-            // Anahtar sonradan OpenRouter'da silinmiş/iptal edilmiş olabilir.
+            
             _apiKeys.ForgetCheck(CurrentUserId);
             const string invalidKey = "OpenRouter API anahtarınızı tanımadı (401). Lütfen anahtarınızı güncelleyin.";
             var apiKeyUrl = Url.Action("Index", "ApiKey", new { returnUrl = Url.Action(nameof(Session), new { id }) });
