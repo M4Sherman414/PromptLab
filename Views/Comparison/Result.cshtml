@@ -56,7 +56,7 @@
 
     <div id="comparison-result-stage"
          data-comparison-id="@Model.Id"
-         data-slot-url="@Url.Action("RunSlot", "Comparison")">
+         data-slot-url="@Url.Action("StreamSlot", "Comparison")">
         @Html.AntiForgeryToken()
         <div class="row g-3">
             @if (resultA is not null)

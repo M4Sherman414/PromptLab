@@ -156,7 +156,46 @@
         );
     }
 
+    // fetch cevabının gövdesini Server-Sent Events olarak okur ("event: ad\ndata: {json}\n\n").
+    async function readEventStream(response, onEvent) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+
+        while (true) {
+            const { value, done } = await reader.read();
+            if (done) {
+                break;
+            }
+            buffer += decoder.decode(value, { stream: true }).replace(/\r/g, "");
+
+            let separator;
+            while ((separator = buffer.indexOf("\n\n")) !== -1) {
+                const block = buffer.slice(0, separator);
+                buffer = buffer.slice(separator + 2);
+
+                let name = "message";
+                const dataLines = [];
+                block.split("\n").forEach(function (line) {
+                    if (line.startsWith("event:")) {
+                        name = line.slice(6).trim();
+                    } else if (line.startsWith("data:")) {
+                        dataLines.push(line.slice(5).trimStart());
+                    }
+                });
+
+                if (dataLines.length) {
+                    onEvent(name, JSON.parse(dataLines.join("\n")));
+                }
+            }
+        }
+    }
+
     async function runSlot(comparisonId, slot, slotUrl, antiForgery, container, fallbackModelName) {
+        let cardBody = null;
+        let outputEl = null;
+        let finished = false;
+
         try {
             const body = new URLSearchParams();
             body.set("id", comparisonId);
@@ -168,7 +207,10 @@
             const response = await fetch(slotUrl, {
                 method: "POST",
                 body: body,
-                headers: { "X-Requested-With": "XMLHttpRequest" }
+                headers: {
+                    "X-Requested-With": "XMLHttpRequest",
+                    "Accept": "text/event-stream"
+                }
             });
 
             if (!response.ok) {
@@ -181,7 +223,43 @@
                 throw new Error((data && data.error) || "Model yanıtı alınamadı (" + response.status + ").");
             }
 
-            container.innerHTML = await response.text();
+            await readEventStream(response, function (name, data) {
+                if (name === "delta") {
+                    if (!outputEl) {
+                        cardBody = container.querySelector(".comparison-card-body");
+                        if (cardBody) {
+                            cardBody.classList.remove("d-flex", "align-items-center");
+                            cardBody.innerHTML = '<div class="comparison-output comparison-streaming"></div>';
+                            outputEl = cardBody.querySelector(".comparison-output");
+                        }
+                    }
+                    if (outputEl && cardBody) {
+                        const nearBottom = cardBody.scrollHeight - cardBody.scrollTop - cardBody.clientHeight < 60;
+                        outputEl.append(data.text);
+                        if (nearBottom) {
+                            cardBody.scrollTop = cardBody.scrollHeight;
+                        }
+                    }
+                } else if (name === "done") {
+                    finished = true;
+                    container.innerHTML = data.html;
+                } else if (name === "error") {
+                    finished = true;
+                    if (data.redirectUrl) {
+                        window.location.href = data.redirectUrl;
+                        return;
+                    }
+                    if (data.html) {
+                        container.innerHTML = data.html;
+                    } else {
+                        throw new Error(data.message || "Model yanıtı alınamadı.");
+                    }
+                }
+            });
+
+            if (!finished) {
+                throw new Error("Bağlantı cevap tamamlanmadan kesildi. Lütfen tekrar deneyin.");
+            }
         } catch (err) {
             container.innerHTML = renderSlotErrorCard(
                 slot,

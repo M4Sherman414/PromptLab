@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using PromptLab.Data;
 using PromptLab.Models;
@@ -14,6 +15,19 @@ public record ComparisonRequest(
     double? Temperature = null,
     int? MaxTokens = null,
     bool IsBlind = false);
+
+/// <summary>Akışa hazır tek bir karşılaştırma slotu (A veya B).</summary>
+public record PreparedSlot(
+    ComparisonResult Result,
+    string? ApiKey,
+    IReadOnlyList<OpenRouterMessage> Messages,
+    bool IsAlreadyCompleted);
+
+public abstract record ComparisonStreamEvent;
+
+public sealed record ComparisonStreamDelta(string Text) : ComparisonStreamEvent;
+
+public sealed record ComparisonStreamCompleted(ComparisonResult Result) : ComparisonStreamEvent;
 
 public class ComparisonService
 {
@@ -167,6 +181,102 @@ public class ComparisonService
     }
 
     /// <summary>
+    /// SSE akışı başlamadan önce slotu, sahipliği ve API anahtarını doğrular.
+    /// Akış başlamadan oluşan hatalar normal HTTP durum kodu (404, 409) olarak döner.
+    /// </summary>
+    public async Task<PreparedSlot> PrepareSlotAsync(
+        int comparisonId,
+        string userId,
+        ResultSlot slot,
+        CancellationToken ct = default)
+    {
+        var result = await _db.ComparisonResults
+            .Include(r => r.Comparison)
+            .Include(r => r.ModelCatalog)
+            .FirstOrDefaultAsync(
+                r => r.ComparisonId == comparisonId
+                     && r.Slot == slot
+                     && r.Comparison != null
+                     && r.Comparison.UserId == userId,
+                ct);
+
+        if (result is null || result.Comparison is null || result.ModelCatalog is null)
+        {
+            throw new KeyNotFoundException("Karşılaştırma kaydı bulunamadı.");
+        }
+
+        if (result.Output is not null || result.Error is not null)
+        {
+            return new PreparedSlot(result, null, Array.Empty<OpenRouterMessage>(), true);
+        }
+
+        var apiKey = await _apiKeys.GetDecryptedKeyAsync(userId);
+        if (string.IsNullOrWhiteSpace(apiKey))
+        {
+            throw new MissingApiKeyException();
+        }
+
+        var messages = BuildMessages(result.Comparison.SystemPrompt, result.Comparison.UserPrompt);
+        return new PreparedSlot(result, apiKey, messages, false);
+    }
+
+    /// <summary>
+    /// Tek bir slotun cevabını OpenRouter üzerinden parça parça akıtır; akış başarıyla bitince
+    /// TTFT dahil tüm ölçümleri ve metni veritabanına kaydeder.
+    /// </summary>
+    public async IAsyncEnumerable<ComparisonStreamEvent> StreamSlotAsync(
+        PreparedSlot prepared,
+        [EnumeratorCancellation] CancellationToken ct = default)
+    {
+        if (prepared.IsAlreadyCompleted)
+        {
+            yield return new ComparisonStreamCompleted(prepared.Result);
+            yield break;
+        }
+
+        var result = prepared.Result;
+        var model = result.ModelCatalog!;
+        var comparison = result.Comparison!;
+
+        await foreach (var streamEvent in _client.StreamChatAsync(
+                           prepared.ApiKey!,
+                           model.OpenRouterModelId,
+                           prepared.Messages,
+                           comparison.Temperature,
+                           comparison.MaxTokens,
+                           ct))
+        {
+            switch (streamEvent)
+            {
+                case OpenRouterStreamDelta delta:
+                    yield return new ComparisonStreamDelta(delta.Text);
+                    break;
+
+                case OpenRouterStreamCompleted completed:
+                    var elapsedMs = completed.Result.LatencyMs ?? 0;
+                    ApplyCompletedResult(result, model, completed.Result, elapsedMs);
+                    await _db.SaveChangesAsync(CancellationToken.None);
+                    yield return new ComparisonStreamCompleted(result);
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Akış sırasında hata alan slotun hata bilgisini kaydeder (diğer modelin cevabı etkilenmez).
+    /// </summary>
+    public async Task SaveSlotErrorAsync(ComparisonResult result, string userId, HttpRequestException ex)
+    {
+        if (ex.StatusCode == HttpStatusCode.Unauthorized)
+        {
+            _apiKeys.ForgetCheck(userId);
+        }
+
+        result.Error = FormatHttpError(ex);
+        await _db.SaveChangesAsync(CancellationToken.None);
+    }
+
+    /// <summary>
     /// Aynı prompt'u iki aktif modele paralel olarak gönderir, gelen cevapları ve ölçümleri
     /// Comparison + iki adet ComparisonResult kaydı olarak veritabanına yazar.
     /// </summary>
@@ -262,21 +372,7 @@ public class ComparisonService
                 maxTokens);
 
             stopwatch.Stop();
-            var elapsedMs = (int)stopwatch.ElapsedMilliseconds;
-            var estimatedCost = response.Cost
-                ?? CalculateEstimatedCost(model, response.PromptTokens, response.CompletionTokens);
-
-            double? tokensPerSecond = elapsedMs > 0 && response.CompletionTokens > 0
-                ? Math.Round(response.CompletionTokens / (elapsedMs / 1000.0), 2)
-                : null;
-
-            target.Output = response.Content;
-            target.LatencyMs = elapsedMs;
-            target.InputTokens = response.PromptTokens;
-            target.OutputTokens = response.CompletionTokens;
-            target.TokensPerSecond = tokensPerSecond;
-            target.EstimatedCost = estimatedCost;
-            target.Error = null;
+            ApplyCompletedResult(target, model, response, (int)stopwatch.ElapsedMilliseconds);
         }
         catch (HttpRequestException ex)
         {
@@ -338,6 +434,29 @@ public class ComparisonService
         return messages;
     }
 
+    private static void ApplyCompletedResult(
+        ComparisonResult target,
+        ModelCatalog model,
+        OpenRouterChatResult response,
+        int elapsedMs)
+    {
+        var estimatedCost = response.Cost
+            ?? CalculateEstimatedCost(model, response.PromptTokens, response.CompletionTokens);
+
+        double? tokensPerSecond = elapsedMs > 0 && response.CompletionTokens > 0
+            ? Math.Round(response.CompletionTokens / (elapsedMs / 1000.0), 2)
+            : null;
+
+        target.Output = response.Content;
+        target.LatencyMs = elapsedMs;
+        target.TimeToFirstTokenMs = response.TimeToFirstTokenMs;
+        target.InputTokens = response.PromptTokens;
+        target.OutputTokens = response.CompletionTokens;
+        target.TokensPerSecond = tokensPerSecond;
+        target.EstimatedCost = estimatedCost;
+        target.Error = null;
+    }
+
     private static decimal CalculateEstimatedCost(ModelCatalog model, int promptTokens, int completionTokens)
     {
         var inputCost = (promptTokens / 1_000_000m) * model.InputPricePerMillion;
@@ -345,11 +464,6 @@ public class ComparisonService
         return inputCost + outputCost;
     }
 
-    private static string FormatHttpError(HttpRequestException ex) => ex.StatusCode switch
-    {
-        HttpStatusCode.Unauthorized => "OpenRouter API anahtarınızı tanımadı (401). Lütfen anahtarınızı kontrol edin.",
-        HttpStatusCode.NotFound => "Seçilen model OpenRouter üzerinde bulunamadı (404).",
-        HttpStatusCode.TooManyRequests => "Model şu anda istek limitine ulaştı (429). Lütfen biraz sonra tekrar deneyin.",
-        _ => $"OpenRouter isteği başarısız oldu: {ex.Message}"
-    };
+    private static string FormatHttpError(HttpRequestException ex) =>
+        ex is OpenRouterException ? ex.Message : OpenRouterException.UserMessageFor(ex.StatusCode);
 }

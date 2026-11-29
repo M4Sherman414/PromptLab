@@ -113,6 +113,19 @@
     color: #212529;
 }
 
+/* Akış sırasında cevabın sonunda yanıp sönen imleç */
+.comparison-streaming::after {
+    content: "▍";
+    margin-left: 1px;
+    color: #6c757d;
+    animation: comparison-cursor 1s steps(2) infinite;
+}
+
+@keyframes comparison-cursor {
+    0% { opacity: 1; }
+    100% { opacity: 0; }
+}
+
 .comparison-card-footer {
     padding: 0.55rem 1rem;
     border-top: 1px solid #f1f3f5;
