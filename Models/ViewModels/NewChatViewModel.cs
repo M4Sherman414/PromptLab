@@ -19,6 +19,12 @@ public class NewChatViewModel
     [Display(Name = "Model B")]
     public int ModelBId { get; set; }
 
+    [Display(Name = "Kör mod (model adlarını gizle)")]
+    public bool IsBlind { get; set; }
+
+    [Display(Name = "Ücretsiz modellerden rastgele seç")]
+    public bool UseRandomModels { get; set; }
+
     [MaxLength(4000)]
     [Display(Name = "System prompt (isteğe bağlı)")]
     public string? SystemPrompt { get; set; }

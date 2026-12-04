@@ -14,7 +14,8 @@ public record ComparisonRequest(
     string? SystemPrompt = null,
     double? Temperature = null,
     int? MaxTokens = null,
-    bool IsBlind = false);
+    bool IsBlind = false,
+    bool UseRandomModels = false);
 
 /// <summary>Akışa hazır tek bir karşılaştırma slotu (A veya B).</summary>
 public record PreparedSlot(
@@ -141,6 +142,7 @@ public class ComparisonService
     {
         var result = await _db.ComparisonResults
             .Include(r => r.Comparison)
+            .ThenInclude(c => c!.Vote)
             .Include(r => r.ModelCatalog)
             .FirstOrDefaultAsync(
                 r => r.ComparisonId == comparisonId
@@ -192,6 +194,7 @@ public class ComparisonService
     {
         var result = await _db.ComparisonResults
             .Include(r => r.Comparison)
+            .ThenInclude(c => c!.Vote)
             .Include(r => r.ModelCatalog)
             .FirstOrDefaultAsync(
                 r => r.ComparisonId == comparisonId
@@ -325,15 +328,46 @@ public class ComparisonService
     {
         ValidateRequest(request);
 
-        var models = await _db.ModelCatalogs
-            .AsNoTracking()
-            .Where(m => m.IsActive && (m.Id == request.ModelAId || m.Id == request.ModelBId))
-            .ToDictionaryAsync(m => m.Id, ct);
+        ModelCatalog modelA;
+        ModelCatalog modelB;
 
-        if (!models.TryGetValue(request.ModelAId, out var modelA) ||
-            !models.TryGetValue(request.ModelBId, out var modelB))
+        if (request.UseRandomModels)
         {
-            throw new InvalidOperationException("Seçilen modellerden biri bulunamadı veya aktif değil.");
+            var freeModels = await _db.ModelCatalogs
+                .AsNoTracking()
+                .Where(m => m.IsActive && m.IsFree)
+                .ToListAsync(ct);
+            if (freeModels.Count < 2)
+            {
+                throw new InvalidOperationException("Rastgele seçim için en az 2 aktif ücretsiz model bulunmalıdır.");
+            }
+            var firstIndex = Random.Shared.Next(freeModels.Count);
+            var secondIndex = Random.Shared.Next(freeModels.Count - 1);
+            if (secondIndex >= firstIndex)
+            {
+                secondIndex++;
+            }
+            modelA = freeModels[firstIndex];
+            modelB = freeModels[secondIndex];
+        }
+
+        else
+        {
+            var models = await _db.ModelCatalogs
+                .AsNoTracking()
+                .Where(m => m.IsActive && (m.Id == request.ModelAId || m.Id == request.ModelBId))
+                .ToDictionaryAsync(m => m.Id, ct);
+            if (!models.TryGetValue(request.ModelAId, out modelA!) ||
+                !models.TryGetValue(request.ModelBId, out modelB!))
+            {
+                throw new InvalidOperationException("Seçilen modellerden biri bulunamadı veya aktif değil.");
+            }
+        }
+
+        // Kör modda kullanıcı modelleri kendi seçmiş olsa bile A/B slotlarını rastgele karıştır.
+        if (request.IsBlind && Random.Shared.Next(2) == 1)
+        {
+            (modelA, modelB) = (modelB, modelA);
         }
 
         var apiKey = await _apiKeys.GetDecryptedKeyAsync(userId);
@@ -406,7 +440,7 @@ public class ComparisonService
             throw new ArgumentException("Prompt boş olamaz.", nameof(request));
         }
 
-        if (request.ModelAId == request.ModelBId)
+        if (!request.UseRandomModels && request.ModelAId == request.ModelBId)
         {
             throw new ArgumentException("Karşılaştırma için iki farklı model seçmelisiniz.", nameof(request));
         }

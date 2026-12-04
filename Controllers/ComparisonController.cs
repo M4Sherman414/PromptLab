@@ -71,12 +71,15 @@ public class ComparisonController : Controller
                 vm.UserPrompt,
                 vm.SystemPrompt,
                 vm.Temperature,
-                vm.MaxTokens);
+                vm.MaxTokens,
+                vm.IsBlind,
+                vm.UseRandomModels);
 
             var comparison = await _comparison.StartComparisonAsync(CurrentUserId, request, ct);
             return Json(new
             {
                 comparisonId = comparison.Id,
+                isBlind = comparison.IsBlind,
                 resultUrl = Url.Action(nameof(Result), new { id = comparison.Id })
             });
         }
@@ -263,7 +266,9 @@ public class ComparisonController : Controller
                 vm.UserPrompt,
                 vm.SystemPrompt,
                 vm.Temperature,
-                vm.MaxTokens);
+                vm.MaxTokens,
+                vm.IsBlind,
+                vm.UseRandomModels);
 
             var comparison = await _comparison.CreateComparisonAsync(CurrentUserId, request, ct);
             return RedirectToAction(nameof(Result), new { id = comparison.Id });

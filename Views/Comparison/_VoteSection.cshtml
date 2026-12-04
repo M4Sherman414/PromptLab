@@ -1,0 +1,61 @@
+@using PromptLab.Models
+@model Comparison?
+
+@{
+    var comparisonId = Model?.Id ?? 0;
+    var hasVote = Model?.Vote is not null;
+    var resultA = Model?.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.A);
+    var resultB = Model?.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.B);
+    var hasAnyPending = Model is null || resultA is null || resultB is null
+        || (resultA.Output is null && string.IsNullOrWhiteSpace(resultA.Error))
+        || (resultB.Output is null && string.IsNullOrWhiteSpace(resultB.Error));
+    var hasAnyError = resultA is not null && resultB is not null
+        && (!string.IsNullOrWhiteSpace(resultA.Error) || !string.IsNullOrWhiteSpace(resultB.Error));
+    var canVoteNow = !hasVote && !hasAnyPending && !hasAnyError;
+}
+
+<div id="vote-section"
+     class="vote-section mt-4 @(Model is null || hasAnyPending ? "d-none" : "")"
+     data-comparison-id="@comparisonId"
+     data-vote-url="@Url.Action("Vote", "Comparison")">
+    @if (hasAnyError)
+    {
+        <div class="alert alert-warning mb-0">
+            <i class="bi bi-exclamation-circle me-1"></i>
+            Modellerden biri yanıt üretemediği için bu karşılaştırmada oylama yapılamaz.
+        </div>
+    }
+    else if (!hasVote)
+    {
+        <div id="vote-buttons-panel" class="card border-0 bg-light-subtle shadow-sm">
+            <div class="card-body text-center py-3">
+                <p class="fw-semibold mb-2">Hangi model daha iyi yanıt verdi?</p>
+                <div class="d-flex flex-wrap justify-content-center gap-2" role="group" aria-label="Oylama seçenekleri">
+                    <button type="button" class="btn btn-outline-primary vote-btn" data-choice="@VoteChoice.A" disabled="@(!canVoteNow)">
+                        <i class="bi bi-arrow-left-circle me-1"></i>A daha iyi
+                    </button>
+                    <button type="button" class="btn btn-outline-dark vote-btn" data-choice="@VoteChoice.B" disabled="@(!canVoteNow)">
+                        B daha iyi<i class="bi bi-arrow-right-circle ms-1"></i>
+                    </button>
+                    <button type="button" class="btn btn-outline-secondary vote-btn" data-choice="@VoteChoice.Tie" disabled="@(!canVoteNow)">
+                        <i class="bi bi-dash-circle me-1"></i>Berabere
+                    </button>
+                    <button type="button" class="btn btn-outline-danger vote-btn" data-choice="@VoteChoice.BothBad" disabled="@(!canVoteNow)">
+                        <i class="bi bi-hand-thumbs-down me-1"></i>İkisi de kötü
+                    </button>
+                </div>
+                <div class="alert alert-danger d-none mt-3 mb-0 small" id="vote-error" role="alert"></div>
+            </div>
+        </div>
+    }
+    @* Bilal'in oy sonrası sonuç partial view'ı buraya render edilecek *@
+    <div id="vote-result-container" class="mt-3">
+        @if (hasVote)
+        {
+            <div class="alert alert-success mb-0">
+                <i class="bi bi-check-circle me-1"></i>
+                Bu karşılaştırma için oyunuz kaydedildi (<strong>@Model!.Vote!.Choice</strong>).
+            </div>
+        }
+    </div>
+</div>
