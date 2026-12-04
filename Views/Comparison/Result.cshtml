@@ -5,6 +5,8 @@
     ViewData["Title"] = $"Karşılaştırma #{Model.Id}";
     var resultA = Model.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.A);
     var resultB = Model.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.B);
+    ViewData["IsBlind"] = Model.IsBlind;
+    ViewData["HasVote"] = Model.Vote is not null;
 }
 
 @section Styles {
@@ -25,6 +27,10 @@
                 @if (Model.MaxTokens.HasValue)
                 {
                     <span class="badge text-bg-light border">Max tokens: @Model.MaxTokens.Value</span>
+                }
+                @if (Model.IsBlind)
+                {
+                    <span class="badge text-bg-dark"><i class="bi bi-incognito me-1"></i>Kör mod</span>
                 }
             </div>
         </div>
@@ -72,6 +78,7 @@
                 </div>
             }
         </div>
+        <partial name="_VoteSection" model="Model" />
     </div>
 </div>
 

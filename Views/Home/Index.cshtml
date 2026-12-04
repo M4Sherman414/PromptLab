@@ -1,6 +1,7 @@
 @using PromptLab.Services
 @model PromptLab.Models.ViewModels.NewChatViewModel
 @{
+    var freeModelCount = Model.ActiveModels.Count(m => m.IsFree);
     var isCompare = string.Equals(Model.Mode, "compare", StringComparison.OrdinalIgnoreCase);
     ViewData["Title"] = Model.IsSignedIn ? (isCompare ? "Karşılaştırma" : "Yeni sohbet") : "PROMPT Lab";
     var needsKey = Model.IsSignedIn && !Model.HasUsableKey;
@@ -220,6 +221,23 @@ else
                             </select>
                         </div>
 
+                        <div id="compare-options" class="d-flex align-items-center gap-3 flex-wrap @(isCompare ? "" : "d-none")">
+                            <div class="form-check form-switch mb-0">
+                                <input asp-for="IsBlind" class="form-check-input" type="checkbox" id="IsBlind" />
+                                <label class="form-check-label small" for="IsBlind" title="Model adları oy verene kadar gizlenir ve Elo puanını günceller">
+                                    <i class="bi bi-incognito me-1"></i>Kör mod
+                                </label>
+                            </div>
+                            <div class="form-check form-switch mb-0">
+                                <input asp-for="UseRandomModels" class="form-check-input" type="checkbox" id="UseRandomModels"
+                                       disabled="@(freeModelCount < 2)" />
+                                <label class="form-check-label small" for="UseRandomModels"
+                                       title="@(freeModelCount < 2 ? "En az 2 aktif ücretsiz model gerekir" : "Aktif ücretsiz modellerden rastgele 2 model seç")">
+                                    <i class="bi bi-shuffle me-1"></i>Rastgele (ücretsiz)
+                                </label>
+                            </div>
+                        </div>
+
                         <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap"
                                 data-bs-toggle="collapse" data-bs-target="#system-prompt-box" aria-expanded="false">
                             <i class="bi bi-sliders"></i><span class="d-none d-sm-inline ms-1" id="params-toggle-label">@(isCompare ? "Parametreler" : "System prompt")</span>
@@ -245,6 +263,8 @@ else
                     <div class="col-md-6" id="slot-container-A"></div>
                     <div class="col-md-6" id="slot-container-B"></div>
                 </div>
+
+                <partial name="~/Views/Comparison/_VoteSection.cshtml" model="(PromptLab.Models.Comparison?)null" />
             </div>
         }
 
