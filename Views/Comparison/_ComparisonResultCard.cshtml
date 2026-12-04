@@ -7,15 +7,21 @@
     var hasError = !string.IsNullOrWhiteSpace(Model.Error);
     var slotLabel = Model.Slot == ResultSlot.A ? "Model A" : "Model B";
     var badgeClass = Model.Slot == ResultSlot.A ? "text-bg-primary" : "text-bg-dark";
-    var modelName = Model.ModelCatalog?.DisplayName ?? "Bilinmeyen model";
+    
+    var isBlind = Model.Comparison?.IsBlind ?? (ViewData["IsBlind"] as bool? ?? false);
+    var hasVote = Model.Comparison?.Vote is not null || (ViewData["HasVote"] as bool ? ?? false);
+
+    var hideModelIdentity = isBlind && !hasVote;
+
+    var modelName = hideModelIdentity ? "Gizli model (oydan sonra açılır)" : (Model.ModelCatalog?.DisplayName ?? "Bilinmeyen model");
 }
 
 <div class="comparison-card shadow-sm" data-slot="@Model.Slot" @(isPending ? "data-pending=\"true\"" : "")>
     <div class="comparison-card-header">
         <div class="d-flex align-items-center gap-2 text-truncate flex-wrap">
             <span class="badge @badgeClass">@slotLabel</span>
-            <span class="fw-semibold text-truncate">@modelName</span>
-            @if (Model.ModelCatalog?.IsFree == true)
+            <span class="fw-semibold text-truncate @(hideModelIdentity ? "text-muted fst-italic" : "")">@modelName</span>
+            @if (Model.ModelCatalog?.IsFree == true && !hideModelIdentity)
             {
                 <span class="badge bg-success">Ücretsiz</span>
             }
