@@ -8,13 +8,15 @@ namespace PromptLab.Models.ViewModels;
 
 public class ComparisonCreateViewModel : IValidatableObject
 {
-    [Required(ErrorMessage = "Lütfen Model A'yı seçin.")]
     [Display(Name = "Model A")]
     public int ModelAId { get; set; }
 
-    [Required(ErrorMessage = "Lütfen Model B'yi seçin.")]
     [Display(Name = "Model B")]
     public int ModelBId { get; set; }
+
+    public bool IsBlind { get; set; }
+
+    public bool UseRandomModels { get; set; }
 
     [Required(ErrorMessage = "Karşılaştırma için bir prompt yazın.")]
     [MaxLength(20000, ErrorMessage = "Prompt en fazla 20.000 karakter olabilir.")]
@@ -42,6 +44,21 @@ public class ComparisonCreateViewModel : IValidatableObject
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
+        if (UseRandomModels)
+        {
+            yield break;
+        }
+
+        if (ModelAId <= 0)
+        {
+            yield return new ValidationResult("Lütfen Model A'yı seçin.", new []{nameof(ModelAId)});
+        }
+        
+        if (ModelBId <= 0)
+        {
+            yield return new ValidationResult("Lütfen Model B'yi seçin.", new []{nameof(ModelBId)});
+        }
+
         if (ModelAId > 0 && ModelBId > 0 && ModelAId == ModelBId)
         {
             yield return new ValidationResult(
