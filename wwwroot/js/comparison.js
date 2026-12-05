@@ -3,6 +3,79 @@
 (function () {
     "use strict";
 
+    // --- Akış sırasında kaydırma (sohbet uygulamalarındaki standart davranış) ---
+    // Kullanıcı en alttaysa ekran büyüyen cevabı takip eder; yukarı kaydırdıysa okumasını bölmeyiz.
+    // Ana sayfada kayan alan #battle-stage, Result sayfasında sayfanın kendisidir.
+    function getScroller() {
+        const stage = document.getElementById("battle-stage");
+        if (stage && stage.scrollHeight > stage.clientHeight
+            && getComputedStyle(stage).overflowY === "auto") {
+            return stage;
+        }
+        return document.scrollingElement || document.documentElement;
+    }
+
+    function isPinnedToBottom(scroller) {
+        return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+    }
+
+    // İçeriği değiştirir; kullanıcı en alttaysa değişiklikten sonra da en altta kalır.
+    function updateFollowing(change) {
+        const scroller = getScroller();
+        const pinned = isPinnedToBottom(scroller);
+        change();
+        if (pinned) {
+            getScroller().scrollTop = getScroller().scrollHeight;
+        }
+    }
+
+    function isSlotPending(slot) {
+        const container = document.getElementById("slot-container-" + slot);
+        return Boolean(container && container.querySelector('[data-pending="true"]'));
+    }
+
+    // Bir model bitirip diğeri hâlâ yazarken kartların altında durum satırı gösterir.
+    function updateBattleStatus() {
+        const voteSection = document.getElementById("vote-section");
+        if (!voteSection) return;
+
+        let status = document.getElementById("battle-status");
+        if (!status) {
+            status = document.createElement("div");
+            status.id = "battle-status";
+            status.className = "battle-status d-none";
+            status.setAttribute("role", "status");
+            voteSection.parentNode.insertBefore(status, voteSection);
+        }
+
+        const pendingA = isSlotPending("A");
+        const pendingB = isSlotPending("B");
+        if (pendingA !== pendingB) {
+            const waiting = pendingA ? "A" : "B";
+            const finished = pendingA ? "B" : "A";
+            status.innerHTML =
+                '<span class="spinner-grow spinner-grow-sm me-2" aria-hidden="true"></span>' +
+                "Model " + finished + " cevabını tamamladı, Model " + waiting + " hâlâ yazıyor… " +
+                '<span class="text-muted">Oylama ikisi de bitince açılacak.</span>';
+            status.classList.remove("d-none");
+        } else {
+            status.classList.add("d-none");
+            status.innerHTML = "";
+        }
+    }
+
+    // İki model de bitince oylama belirir; kullanıcı takipteyse oylama yumuşakça görünür alana gelir.
+    function finishBattle(comparisonId) {
+        const scroller = getScroller();
+        const pinned = isPinnedToBottom(scroller);
+        updateBattleStatus();
+        updateVoteSectionState(comparisonId);
+        if (pinned) {
+            const target = getScroller();
+            target.scrollTo({ top: target.scrollHeight, behavior: "smooth" });
+        }
+    }
+
         function updateVoteSectionState(comparisonId) {
         const voteSection = document.getElementById("vote-section");
         if (!voteSection) return;
@@ -97,6 +170,16 @@
                 if (contentType.includes("application/json")) {
                     const data = await res.json();
                     html = data.html || "";
+
+                    // Oy sonrası kartları yenile: kör modda gerçek model adları sayfa yenilenmeden açılır.
+                    if (data.cards) {
+                        Object.keys(data.cards).forEach(function (slot) {
+                            const container = document.getElementById("slot-container-" + slot);
+                            if (container && data.cards[slot]) {
+                                container.innerHTML = data.cards[slot];
+                            }
+                        });
+                    }
                 } else {
                     html = await res.text();
                 }
@@ -138,7 +221,7 @@
         });
 
         Promise.all(pendingRuns).then(function () {
-            updateVoteSectionState(comparisonId);
+            finishBattle(comparisonId);
         });
     }
 
@@ -178,17 +261,82 @@
 
     let busy = false;
 
+    // Yazma kutusunun ortadan alta (ya da geri) inişini yumuşatır (FLIP tekniği):
+    // önce eski konum ölçülür, düzen değişir, yeni konum ölçülür; kutu eski yerine kaydırılıp
+    // transform ile yeni yerine akıtılır. Sistemde "hareketi azalt" açıksa animasyon yapılmaz.
+    const reduceMotion = window.matchMedia
+        && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    function moveComposer(changeLayout) {
+        if (!form || reduceMotion) {
+            changeLayout();
+            return;
+        }
+
+        const before = form.getBoundingClientRect().top;
+        changeLayout();
+        const offset = before - form.getBoundingClientRect().top;
+        if (Math.abs(offset) < 1) {
+            return;
+        }
+
+        form.style.transition = "none";
+        form.style.transform = "translateY(" + offset + "px)";
+        form.getBoundingClientRect(); // Başlangıç konumunu uygulat.
+        form.style.transition = "transform 500ms cubic-bezier(0.22, 1, 0.36, 1)";
+        form.style.transform = "";
+        form.addEventListener("transitionend", function () {
+            form.style.transition = "";
+        }, { once: true });
+    }
+
     function getMode() {
         return modeInput ? modeInput.value : "chat";
     }
 
-    function setMode(mode) {
+    // Aktif mod düğmesinin beyaz arka planını tıklanan düğmenin konumuna ve genişliğine kaydırır.
+    const modeSwitch = document.querySelector(".mode-switch");
+    const modeIndicator = modeSwitch ? modeSwitch.querySelector(".mode-switch-indicator") : null;
+
+    function moveModeIndicator(animate) {
+        if (!modeSwitch || !modeIndicator) return;
+        const active = modeSwitch.querySelector(".mode-switch-btn.active");
+        if (!active) return;
+
+        if (!animate) modeIndicator.style.transition = "none";
+        modeIndicator.style.width = active.offsetWidth + "px";
+        modeIndicator.style.transform = "translateX(" + active.offsetLeft + "px)";
+        if (!animate) {
+            modeIndicator.getBoundingClientRect(); // Konumu geçişsiz uygulat.
+            modeIndicator.style.transition = "";
+        }
+        modeSwitch.classList.add("has-indicator");
+    }
+
+    // Başlık önce solar, metin değişir, sonra yeniden belirir.
+    let headingFadeTimer = null;
+    function setHeadingText(text, animate) {
+        if (!heading || heading.textContent.trim() === text) return;
+        if (!animate || reduceMotion) {
+            heading.textContent = text;
+            return;
+        }
+        clearTimeout(headingFadeTimer);
+        heading.classList.add("is-fading");
+        headingFadeTimer = setTimeout(function () {
+            heading.textContent = text;
+            heading.classList.remove("is-fading");
+        }, 200);
+    }
+
+    function setMode(mode, animate) {
         const isCompare = mode === "compare";
         if (modeInput) modeInput.value = isCompare ? "compare" : "chat";
 
         modeButtons.forEach(function (btn) {
             btn.classList.toggle("active", btn.dataset.mode === (isCompare ? "compare" : "chat"));
         });
+        moveModeIndicator(Boolean(animate));
 
         chatPicker?.classList.toggle("d-none", isCompare);
         comparePickers?.classList.toggle("d-none", !isCompare);
@@ -198,11 +346,9 @@
         if (paramsLabel) {
             paramsLabel.textContent = isCompare ? "Parametreler" : "System prompt";
         }
-        if (heading) {
-            heading.textContent = isCompare ? "İki modeli yarıştır" : "Nereden başlayalım?";
-        }
+        setHeadingText(isCompare ? "Sana en uygun modeli keşfet" : "Nereden başlayalım?", animate);
         prompt.placeholder = isCompare
-            ? "İki modele de sor… (Enter: gönder, Shift+Enter: yeni satır)"
+            ? "Üzerinde çalıştığın bir şeyi sor… (Enter: gönder, Shift+Enter: yeni satır)"
             : "Bir şey sor… (Enter: gönder, Shift+Enter: yeni satır)";
 
         showError("");
@@ -245,7 +391,7 @@
                 '<div class="comparison-card-header">' +
                     '<div class="d-flex align-items-center gap-2 text-truncate">' +
                         '<span class="badge ' + badgeClass + '">Model ' + slot + '</span>' +
-                        '<span class="fw-semibold text-truncate">' + escapeHtml(modelName) + '</span>' +
+                        (modelName ? '<span class="fw-semibold text-truncate">' + escapeHtml(modelName) + '</span>' : '') +
                     '</div>' +
                     '<span class="spinner-border spinner-border-sm text-secondary" aria-hidden="true"></span>' +
                 '</div>' +
@@ -271,7 +417,7 @@
                 '<div class="comparison-card-header">' +
                     '<div class="d-flex align-items-center gap-2 text-truncate">' +
                         '<span class="badge ' + badgeClass + '">Model ' + slot + '</span>' +
-                        '<span class="fw-semibold text-truncate">' + escapeHtml(modelName) + '</span>' +
+                        (modelName ? '<span class="fw-semibold text-truncate">' + escapeHtml(modelName) + '</span>' : '') +
                     '</div>' +
                     '<span class="badge text-bg-danger">Hata</span>' +
                 '</div>' +
@@ -351,24 +497,40 @@
 
             await readEventStream(response, function (name, data) {
                 if (name === "delta") {
-                    if (!outputEl) {
-                        cardBody = container.querySelector(".comparison-card-body");
-                        if (cardBody) {
-                            cardBody.classList.remove("d-flex", "align-items-center");
-                            cardBody.innerHTML = '<div class="comparison-output comparison-streaming"></div>';
-                            outputEl = cardBody.querySelector(".comparison-output");
+                    updateFollowing(function () {
+                        if (!outputEl) {
+                            cardBody = container.querySelector(".comparison-card-body");
+                            if (cardBody) {
+                                cardBody.classList.remove("d-flex", "align-items-center");
+                                cardBody.innerHTML = '<div class="comparison-output markdown-body comparison-streaming"></div>';
+                                outputEl = cardBody.querySelector(".comparison-output");
+                            }
                         }
+                        if (outputEl) {
+                            // Sunucu o ana kadarki cevabın tamamını, Markdown'dan güvenli şekilde çevrilmiş HTML olarak gönderir.
+                            if (typeof data.html === "string") {
+                                outputEl.innerHTML = data.html;
+                            } else if (data.text) {
+                                outputEl.append(data.text);
+                            }
+                        }
+                    });
+                } else if (name === "replaced") {
+                    // Model hata verdi; sunucu yeni bir rastgele model atadı ve akış baştan başlıyor.
+                    cardBody = null;
+                    outputEl = null;
+                    if (data.html) {
+                        container.innerHTML = data.html;
                     }
-                    if (outputEl && cardBody) {
-                        const nearBottom = cardBody.scrollHeight - cardBody.scrollTop - cardBody.clientHeight < 60;
-                        outputEl.append(data.text);
-                        if (nearBottom) {
-                            cardBody.scrollTop = cardBody.scrollHeight;
-                        }
+                    const waitingText = container.querySelector(".chat-typing small");
+                    if (waitingText && data.message) {
+                        waitingText.textContent = data.message;
                     }
                 } else if (name === "done") {
                     finished = true;
-                    container.innerHTML = data.html;
+                    updateFollowing(function () {
+                        container.innerHTML = data.html;
+                    });
                 } else if (name === "error") {
                     finished = true;
                     if (data.redirectUrl) {
@@ -389,9 +551,11 @@
         } catch (err) {
             container.innerHTML = renderSlotErrorCard(
                 slot,
-                fallbackModelName || ("Model " + slot),
+                fallbackModelName || "",
                 err.message || "Bağlantı sırasında bir hata oluştu."
             );
+        } finally {
+            updateBattleStatus();
         }
     }
 
@@ -445,13 +609,13 @@
         }
 
         showError("");
-        const hiddenLabel = "Gizli Model (oydan sonra açılır)";
+        // Kör modda kartta yalnızca "Model A / Model B" rozeti görünür.
         const modelAName = isBlind
-            ? hiddenLabel
-            : (useRandom ? "Rastgele Ücretsiz Model" : selectedOptionName(modelASelect));
+            ? ""
+            : (useRandom ? "Rastgele ücretsiz model" : selectedOptionName(modelASelect));
         const modelBName = isBlind
-            ? hiddenLabel
-            : (useRandom ? "Rastgele Ücretsiz Model" : selectedOptionName(modelBSelect));
+            ? ""
+            : (useRandom ? "Rastgele ücretsiz model" : selectedOptionName(modelBSelect));
         const systemText = systemPromptInput ? systemPromptInput.value.trim() : "";
 
         const tokenInput = form.querySelector('input[name="__RequestVerificationToken"]');
@@ -471,8 +635,11 @@
         if (antiForgery) body.set("__RequestVerificationToken", antiForgery);
 
         // Prompt gönderildiği anda kutular ekranda belirsin, kutu boşalsın.
-        root?.classList.add("is-battle-active");
-        battleStage?.classList.remove("d-none");
+        moveComposer(function () {
+            root?.classList.add("is-battle-active");
+            battleStage?.classList.remove("d-none");
+        });
+        if (battleStage) battleStage.scrollTop = 0; // Yeni karşılaştırma en üstten başlasın.
         if (battlePromptText) battlePromptText.textContent = text;
         if (battleSystemNote) {
             battleSystemNote.textContent = systemText ? "System prompt: " + systemText : "";
@@ -508,16 +675,19 @@
             }
 
             document.getElementById("vote-section")?.classList.add("d-none");
+            updateBattleStatus();
 
             await Promise.all([
                 runSlot(startData.comparisonId, "A", slotUrl, antiForgery, slotAContainer, modelAName),
                 runSlot(startData.comparisonId, "B", slotUrl, antiForgery, slotBContainer, modelBName)
             ]);
 
-            updateVoteSectionState(startData.comparisonId);
+            finishBattle(startData.comparisonId);
         } catch (err) {
-            battleStage?.classList.add("d-none");
-            root?.classList.remove("is-battle-active");
+            moveComposer(function () {
+                battleStage?.classList.add("d-none");
+                root?.classList.remove("is-battle-active");
+            });
             prompt.value = text;
             autoResize();
             showError(err.message || "Karşılaştırma başlatılırken bir hata oluştu.");
@@ -529,7 +699,7 @@
 
     modeButtons.forEach(function (btn) {
         btn.addEventListener("click", function () {
-            setMode(btn.dataset.mode);
+            setMode(btn.dataset.mode, true);
             prompt.focus();
         });
     });
@@ -564,18 +734,57 @@
         setBusy(true);
     });
 
+    // Model seçimi: "Rastgele" seçiliyken model kutuları satırı yumuşakça kapanır.
+    // Sunucuya giden değer gizli UseRandomModels kutusudur; radyo düğmeleri onu günceller.
+    const selectionRandom = document.getElementById("selection-random");
+    const selectionManual = document.getElementById("selection-manual");
+    const manualPickers = document.getElementById("manual-model-pickers");
+
     function syncRandomState() {
-        const isRandom = Boolean(useRandomCheckbox && useRandomCheckbox.checked);
+        const isRandom = Boolean(selectionRandom && selectionRandom.checked && !selectionRandom.disabled);
+        if (useRandomCheckbox) useRandomCheckbox.checked = isRandom;
         if (modelASelect) modelASelect.disabled = isRandom;
         if (modelBSelect) modelBSelect.disabled = isRandom;
+        manualPickers?.classList.toggle("is-collapsed", isRandom);
     }
 
-    useRandomCheckbox?.addEventListener("change", syncRandomState);
+    selectionRandom?.addEventListener("change", syncRandomState);
+    selectionManual?.addEventListener("change", syncRandomState);
     syncRandomState();
+
+    // İki kutuda aynı model seçilmesin: biri diğerine eşitlenirse diğeri bir önceki değerine geçer.
+    function keepModelsDistinct(changed, other) {
+        if (!changed || !other) return;
+        let previous = changed.value;
+        changed.addEventListener("focus", function () { previous = changed.value; });
+        changed.addEventListener("change", function () {
+            if (changed.value === other.value && previous && previous !== changed.value) {
+                other.value = previous;
+            }
+            previous = changed.value;
+        });
+    }
+    keepModelsDistinct(modelASelect, modelBSelect);
+    keepModelsDistinct(modelBSelect, modelASelect);
+
+    document.getElementById("swap-models")?.addEventListener("click", function () {
+        if (!modelASelect || !modelBSelect) return;
+        const a = modelASelect.value;
+        modelASelect.value = modelBSelect.value;
+        modelBSelect.value = a;
+    });
 
     const homeTokenInput = form.querySelector('input[name="__RequestVerificationToken"]');
     bindVoteButtons(homeTokenInput ? homeTokenInput.value : "");
 
-    setMode(getMode());
+    setMode(getMode(), false);
+
+    // Yazı tipi geç yüklenirse ya da pencere boyutu değişirse düğme genişlikleri değişir:
+    // kayan arka plan yeniden hizalanır (geçişsiz).
+    window.addEventListener("load", function () { moveModeIndicator(false); });
+    window.addEventListener("resize", function () { moveModeIndicator(false); });
+    if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(function () { moveModeIndicator(false); });
+    }
     prompt.focus();
 })();

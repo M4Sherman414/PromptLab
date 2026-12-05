@@ -126,7 +126,7 @@
         author.className = "chat-author";
         author.textContent = typing.querySelector(".chat-author").textContent;
         const content = document.createElement("div");
-        content.className = "chat-content";
+        content.className = "chat-content markdown-body";
         bubble.append(author, content);
         row.appendChild(bubble);
         return { row: row, content: content };
@@ -227,7 +227,12 @@
                         messages.insertBefore(streaming.row, typing);
                     }
                     const follow = isNearBottom();
-                    streaming.content.append(data.text);
+                    // Sunucu o ana kadarki cevabın tamamını, Markdown'dan güvenli şekilde çevrilmiş HTML olarak gönderir.
+                    if (typeof data.html === "string") {
+                        streaming.content.innerHTML = data.html;
+                    } else if (data.text) {
+                        streaming.content.append(data.text);
+                    }
                     if (follow) {
                         scrollToBottom();
                     }
@@ -244,7 +249,7 @@
 
                     if (data.title) {
                         title.textContent = data.title;
-                        document.title = data.title + " - PROMPT Lab";
+                        document.title = data.title + " - Prompt Lab";
                     }
                     updateMetrics();
                 } else if (name === "error") {

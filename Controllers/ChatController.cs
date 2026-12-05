@@ -237,7 +237,7 @@ public class ChatController : Controller
     /// yalnızca GET isteği atabilir ve anti-forgery token gönderemez.
     ///
     /// Olaylar:
-    ///   event: delta  data: {"text": "..."}                         her metin parçası
+    ///   event: delta  data: {"html": "..."}                         o ana kadarki cevap (Markdown'dan çevrilmiş, en fazla 100 ms'de bir)
     ///   event: done   data: {"html": "...", "title": "...", ...}    cevap kaydedildi
     ///   event: error  data: {"message": "...", "status": 429, ...}  akış hatayla bitti, hiçbir şey kaydedilmedi
     ///
@@ -279,6 +279,7 @@ public class ChatController : Controller
         }
 
         StartEventStream();
+        var markdown = new MarkdownStreamBuffer();
 
         try
         {
@@ -287,7 +288,11 @@ public class ChatController : Controller
                 switch (streamEvent)
                 {
                     case ChatStreamDelta delta:
-                        await WriteSseAsync("delta", new { text = delta.Text }, ct);
+                        // Metin canlı olarak Markdown'dan HTML'e çevrilip gönderilir (en fazla 100 ms'de bir).
+                        if (markdown.Append(delta.Text) is string partialHtml)
+                        {
+                            await WriteSseAsync("delta", new { html = partialHtml }, ct);
+                        }
                         break;
 
                     case ChatStreamCompleted completed:

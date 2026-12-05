@@ -7,6 +7,8 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Mvc.ViewEngines;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
+using Microsoft.EntityFrameworkCore;
+using PromptLab.Data;
 using PromptLab.Filters;
 using PromptLab.Models;
 using PromptLab.Models.ViewModels;
@@ -18,6 +20,8 @@ namespace PromptLab.Controllers;
 public class ComparisonController : Controller
 {
     private readonly ComparisonService _comparison;
+    private readonly EloService _elo;
+    private readonly ApplicationDbContext _db;
     private readonly ApiKeyService _apiKeys;
     private readonly UserManager<ApplicationUser> _userManager;
     private readonly ICompositeViewEngine _viewEngine;
@@ -27,12 +31,16 @@ public class ComparisonController : Controller
 
     public ComparisonController(
         ComparisonService comparison,
+        EloService elo,
+        ApplicationDbContext db,
         ApiKeyService apiKeys,
         UserManager<ApplicationUser> userManager,
         ICompositeViewEngine viewEngine,
         ILogger<ComparisonController> logger)
     {
         _comparison = comparison;
+        _elo = elo;
+        _db = db;
         _apiKeys = apiKeys;
         _userManager = userManager;
         _viewEngine = viewEngine;
@@ -126,7 +134,8 @@ public class ComparisonController : Controller
 
     /// <summary>
     /// Tek bir slotun (A veya B) cevabını Server-Sent Events (text/event-stream) olarak akıtır.
-    /// Olaylar: delta (metin parçası), done (güncel kart HTML'i), error (hata mesajı ve kart HTML'i).
+    /// Olaylar: delta (o ana kadarki cevabın Markdown'dan çevrilmiş HTML'i), replaced (model değişti),
+    /// done (güncel kart HTML'i), error (hata mesajı ve kart HTML'i).
     /// </summary>
     [HttpPost]
     [ValidateAntiForgeryToken]
@@ -152,6 +161,7 @@ public class ComparisonController : Controller
         }
 
         StartEventStream();
+        var markdown = new MarkdownStreamBuffer();
 
         try
         {
@@ -160,12 +170,30 @@ public class ComparisonController : Controller
                 switch (streamEvent)
                 {
                     case ComparisonStreamDelta delta:
-                        await WriteSseAsync("delta", new { text = delta.Text }, ct);
+                        // Metin canlı olarak Markdown'dan HTML'e çevrilip gönderilir (en fazla 100 ms'de bir).
+                        if (markdown.Append(delta.Text) is string partialHtml)
+                        {
+                            await WriteSseAsync("delta", new { html = partialHtml }, ct);
+                        }
                         break;
 
                     case ComparisonStreamCompleted completed:
                         var html = await RenderPartialToStringAsync("_ComparisonResultCard", completed.Result);
                         await WriteSseAsync("done", new { html }, ct);
+                        break;
+
+                    case ComparisonStreamModelReplaced replaced:
+                        markdown.Reset();
+                        _logger.LogInformation(
+                            "Karşılaştırma {ComparisonId} slot {Slot}: model hata verdi ({Reason}), yerine model {ModelId} atandı.",
+                            id, slot, replaced.Reason, replaced.Result.ModelId);
+                        // Bekleyen kart yeni modelle yeniden çizilir (kör modda ad yine gizli kalır).
+                        var pendingHtml = await RenderPartialToStringAsync("_ComparisonResultCard", replaced.Result);
+                        await WriteSseAsync("replaced", new
+                        {
+                            html = pendingHtml,
+                            message = "Model yanıt veremedi, başka bir model deneniyor…"
+                        }, ct);
                         break;
                 }
             }
@@ -297,6 +325,93 @@ public class ComparisonController : Controller
         var keyStatus = (await _apiKeys.CheckStoredKeyAsync(CurrentUserId, ct)).Status;
         ViewBag.HasApiKey = keyStatus is ApiKeyStatus.Valid or ApiKeyStatus.Unknown;
         return View(comparison);
+    }
+
+    /// <summary>
+    /// Karşılaştırmaya oy kaydeder; kör moddaysa modellerin Elo puanını ve sayaçlarını günceller.
+    /// JSON döner: html = _VoteResult partial'ı (#vote-result-container alanına yerleşir),
+    /// cards = slot başına güncel _ComparisonResultCard HTML'i (kör modda model adları açılır).
+    /// </summary>
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Vote(int comparisonId, VoteChoice? choice, CancellationToken ct)
+    {
+        if (choice is null || !ModelState.IsValid || !Enum.IsDefined(choice.Value))
+        {
+            return BadRequest(new { error = "Geçersiz oy seçimi." });
+        }
+
+        var comparison = await _db.Comparisons
+            .Include(c => c.ComparisonResults)
+            .Include(c => c.Vote)
+            .FirstOrDefaultAsync(c => c.Id == comparisonId && c.UserId == CurrentUserId, ct);
+
+        if (comparison is null)
+        {
+            return NotFound(new { error = "Karşılaştırma bulunamadı." });
+        }
+
+        if (comparison.Vote is not null)
+        {
+            return Conflict(new { error = "Bu karşılaştırma için zaten oy verdiniz." });
+        }
+
+        var resultA = comparison.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.A);
+        var resultB = comparison.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.B);
+        if (resultA is null || resultB is null || resultA.Output is null || resultB.Output is null)
+        {
+            return BadRequest(new { error = "İki modelin de cevabı tamamlanmadan oy verilemez." });
+        }
+
+        if (!string.IsNullOrWhiteSpace(resultA.Error) || !string.IsNullOrWhiteSpace(resultB.Error))
+        {
+            return BadRequest(new { error = "Modellerden biri hata verdiği için bu karşılaştırmada oylama yapılamaz." });
+        }
+
+        await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+
+        var eloChange = await _elo.ApplyVoteAsync(comparison, resultA.ModelId, resultB.ModelId, choice.Value, ct);
+
+        _db.Votes.Add(new Vote
+        {
+            ComparisonId = comparison.Id,
+            Choice = choice.Value,
+            VotedAt = DateTime.UtcNow,
+            EloChangeA = eloChange?.ChangeA,
+            EloChangeB = eloChange?.ChangeB
+        });
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (DbUpdateException ex)
+        {
+            // Aynı anda gelen ikinci oy, Vote.ComparisonId üzerindeki tekil indekse takılır.
+            _logger.LogWarning(ex, "Oy kaydedilemedi (Id {ComparisonId}).", comparisonId);
+            return Conflict(new { error = "Bu karşılaştırma için zaten oy verdiniz." });
+        }
+
+        var updated = await _comparison.GetComparisonAsync(comparison.Id, CurrentUserId, ct);
+        if (updated is null)
+        {
+            return NotFound(new { error = "Karşılaştırma bulunamadı." });
+        }
+
+        // Kartlar oy sonrası hâliyle (kör modda gerçek model adları açılmış) yeniden render edilir,
+        // böylece sayfa yenilenmeden güncellenebilirler.
+        ViewData["IsBlind"] = updated.IsBlind;
+        ViewData["HasVote"] = true;
+
+        var cards = new Dictionary<string, string>();
+        foreach (var result in updated.ComparisonResults)
+        {
+            cards[result.Slot.ToString()] = await RenderPartialToStringAsync("_ComparisonResultCard", result);
+        }
+
+        var html = await RenderPartialToStringAsync("_VoteResult", updated);
+        return Json(new { html, cards });
     }
 
     [HttpPost]

@@ -3,7 +3,7 @@
 @{
     var freeModelCount = Model.ActiveModels.Count(m => m.IsFree);
     var isCompare = string.Equals(Model.Mode, "compare", StringComparison.OrdinalIgnoreCase);
-    ViewData["Title"] = Model.IsSignedIn ? (isCompare ? "Karşılaştırma" : "Yeni sohbet") : "PROMPT Lab";
+    ViewData["Title"] = Model.IsSignedIn ? (isCompare ? "Karşılaştırma" : "Yeni sohbet") : "Prompt Lab";
     var needsKey = Model.IsSignedIn && !Model.HasUsableKey;
     var modelGroups = Model.ActiveModels
         .GroupBy(m => m.IsFree)
@@ -30,10 +30,10 @@
             <span class="badge rounded-pill text-bg-light border mb-3 px-3 py-2">
                 <i class="bi bi-lightning-charge me-1"></i>OpenRouter üzerinden yüzlerce LLM
             </span>
-            <h1 class="landing-title">Hangi model gerçekten daha iyi?</h1>
+            <h1 class="landing-title">İşin için doğru modeli bul</h1>
             <p class="landing-lead text-muted mx-auto">
-                PROMPT Lab'de LLM'lerle sohbet et, aynı prompt'u iki modele birden gönder,
-                cevapları kör oyla ve kendi leaderboard'unu oluştur.
+                Aynı görevi iki modele birden ver, yanıtları yan yana değerlendir.
+                Kör değerlendirmelerle kendi kullanımına dayanan bir model sıralaması oluştur.
             </p>
             <div class="d-flex justify-content-center gap-2 flex-wrap">
                 <a asp-controller="Account" asp-action="Register" class="btn btn-primary btn-lg px-4">Ücretsiz başla</a>
@@ -56,21 +56,21 @@
                 <div class="landing-card">
                     <i class="bi bi-layout-split"></i>
                     <h2>Karşılaştırma</h2>
-                    <p>Aynı prompt iki modele gider, cevaplar yan yana gösterilir.</p>
+                    <p>Aynı prompt iki modele gider; yanıtlar, hız ve maliyet yan yana görünür.</p>
                 </div>
             </div>
             <div class="col-md-6 col-xl-3">
                 <div class="landing-card">
-                    <i class="bi bi-incognito"></i>
-                    <h2>Blind mode &amp; Elo <span class="badge text-bg-light border">yakında</span></h2>
-                    <p>Model adları oydan sonra açılır. Kör oylar Elo puanını günceller.</p>
+                    <i class="bi bi-eye-slash"></i>
+                    <h2>Kör değerlendirme &amp; Elo</h2>
+                    <p>Model adları değerlendirmeden sonra açılır; önyargısız sonuçlar Elo puanına yansır.</p>
                 </div>
             </div>
             <div class="col-md-6 col-xl-3">
                 <div class="landing-card">
                     <i class="bi bi-trophy"></i>
                     <h2>Turnuva <span class="badge text-bg-light border">yakında</span></h2>
-                    <p>King of the hill ya da 4/8/16 modellik bracket ile şampiyonu bul.</p>
+                    <p>Birden çok modeli eleme usulüyle karşılaştır, işine en uygun olanı bul.</p>
                 </div>
             </div>
         </div>
@@ -114,12 +114,13 @@ else if (needsKey)
 else
 {
     <div class="new-chat" id="new-chat-root">
-        <h1 class="fw-normal display-6 text-center mb-3" id="new-chat-heading">
-            @(isCompare ? "İki modeli yarıştır" : "Nereden başlayalım?")
+        <h1 class="fw-normal display-6 text-center mb-3 new-chat-intro" id="new-chat-heading">
+            @(isCompare ? "Sana en uygun modeli keşfet" : "Nereden başlayalım?")
         </h1>
 
-        <div class="d-flex justify-content-center mb-3">
+        <div class="d-flex justify-content-center mb-3 new-chat-intro" id="mode-switch-row">
             <div class="mode-switch" role="group" aria-label="Çalışma modu">
+                <span class="mode-switch-indicator" aria-hidden="true"></span>
                 <button type="button" class="mode-switch-btn @(isCompare ? "" : "active")" data-mode="chat">
                     <i class="bi bi-chat-dots me-1"></i>Sohbet
                 </button>
@@ -172,7 +173,46 @@ else
                         </div>
                     </div>
 
-                    <div class="new-chat-toolbar flex-wrap">
+                    @{ var canRandom = freeModelCount >= 2; var startRandom = canRandom && Model.UseRandomModels; }
+
+                    @* Karşılaştırma + "Model seçimi": iki model kutusu. "Rastgele" seçilince yumuşakça kapanır;
+                       sohbet modunda hiç görünmez (comparison.css). *@
+                    <div id="manual-model-pickers" class="compare-manual-row @(startRandom ? "is-collapsed" : "")">
+                        <span class="badge text-bg-primary">A</span>
+                        <select asp-for="ModelAId" id="ModelAId" class="form-select form-select-sm compare-model-select" aria-label="Model A">
+                                @foreach (var group in modelGroups)
+                                {
+                                    <optgroup label="@(group.Key ? "Ücretsiz modeller" : "Ücretli modeller ($ / 1M tokens: input / output)")">
+                                        @foreach (var m in group)
+                                        {
+                                            <option value="@m.Id">
+                                                @m.DisplayName@(m.IsFree ? "" : $" — ${m.InputPricePerMillion:0.##} / ${m.OutputPricePerMillion:0.##}")
+                                            </option>
+                                        }
+                                    </optgroup>
+                                }
+                            </select>
+                        <button type="button" class="btn btn-sm btn-link text-secondary px-1 compare-swap" id="swap-models"
+                                title="Model A ile Model B'nin yerini değiştir" aria-label="Modellerin yerini değiştir">
+                            <i class="bi bi-arrow-left-right"></i>
+                        </button>
+                        <select asp-for="ModelBId" id="ModelBId" class="form-select form-select-sm compare-model-select" aria-label="Model B">
+                                @foreach (var group in modelGroups)
+                                {
+                                    <optgroup label="@(group.Key ? "Ücretsiz modeller" : "Ücretli modeller ($ / 1M tokens: input / output)")">
+                                        @foreach (var m in group)
+                                        {
+                                            <option value="@m.Id">
+                                                @m.DisplayName@(m.IsFree ? "" : $" — ${m.InputPricePerMillion:0.##} / ${m.OutputPricePerMillion:0.##}")
+                                            </option>
+                                        }
+                                    </optgroup>
+                                }
+                            </select>
+                        <span class="badge text-bg-dark">B</span>
+                    </div>
+
+                    <div class="new-chat-toolbar">
                         @* Sohbet modu: tek model seçimi *@
                         <div id="chat-model-picker" class="@(isCompare ? "d-none" : "")" style="max-width: 60%;">
                             <select asp-for="SelectedModelId" class="form-select form-select-sm" aria-label="Model">
@@ -190,55 +230,36 @@ else
                             </select>
                         </div>
 
-                        @* Karşılaştırma modu: Model A ve Model B seçimi *@
+                        @* Karşılaştırma modu: seçim biçimi (Rastgele / Model seçimi). Gerçek değer gizli UseRandomModels
+                           kutusunda tutulur; radyo düğmeleri onu günceller (comparison.js). Model kutuları araç satırının
+                           üstündeki ayrı satırdadır (#manual-model-pickers), böylece bu satır hiç değişmez. *@
                         <div id="compare-model-pickers" class="compare-model-pickers @(isCompare ? "" : "d-none")">
-                            <select asp-for="ModelAId" id="ModelAId" class="form-select form-select-sm compare-model-select" aria-label="Model A">
-                                @foreach (var group in modelGroups)
-                                {
-                                    <optgroup label="@(group.Key ? "Ücretsiz modeller" : "Ücretli modeller ($ / 1M tokens: input / output)")">
-                                        @foreach (var m in group)
-                                        {
-                                            <option value="@m.Id">
-                                                @m.DisplayName@(m.IsFree ? "" : $" — ${m.InputPricePerMillion:0.##} / ${m.OutputPricePerMillion:0.##}")
-                                            </option>
-                                        }
-                                    </optgroup>
-                                }
-                            </select>
-                            <span class="compare-vs">vs</span>
-                            <select asp-for="ModelBId" id="ModelBId" class="form-select form-select-sm compare-model-select" aria-label="Model B">
-                                @foreach (var group in modelGroups)
-                                {
-                                    <optgroup label="@(group.Key ? "Ücretsiz modeller" : "Ücretli modeller ($ / 1M tokens: input / output)")">
-                                        @foreach (var m in group)
-                                        {
-                                            <option value="@m.Id">
-                                                @m.DisplayName@(m.IsFree ? "" : $" — ${m.InputPricePerMillion:0.##} / ${m.OutputPricePerMillion:0.##}")
-                                            </option>
-                                        }
-                                    </optgroup>
-                                }
-                            </select>
-                        </div>
-
-                        <div id="compare-options" class="d-flex align-items-center gap-3 flex-wrap @(isCompare ? "" : "d-none")">
-                            <div class="form-check form-switch mb-0">
-                                <input asp-for="IsBlind" class="form-check-input" type="checkbox" id="IsBlind" />
-                                <label class="form-check-label small" for="IsBlind" title="Model adları oy verene kadar gizlenir ve Elo puanını günceller">
-                                    <i class="bi bi-incognito me-1"></i>Kör mod
+                            <div class="btn-group btn-group-sm" role="group" aria-label="Modeller nasıl seçilsin">
+                                <input type="radio" class="btn-check" name="compare-selection" id="selection-random" value="random"
+                                       autocomplete="off" checked="@startRandom" disabled="@(!canRandom)" />
+                                <label class="btn btn-outline-secondary text-nowrap" for="selection-random"
+                                       title="@(canRandom ? "Aktif ücretsiz modellerden rastgele iki model seçilir" : "En az 2 aktif ücretsiz model gerekir")">
+                                    <i class="bi bi-shuffle me-1"></i>Rastgele
                                 </label>
-                            </div>
-                            <div class="form-check form-switch mb-0">
-                                <input asp-for="UseRandomModels" class="form-check-input" type="checkbox" id="UseRandomModels"
-                                       disabled="@(freeModelCount < 2)" />
-                                <label class="form-check-label small" for="UseRandomModels"
-                                       title="@(freeModelCount < 2 ? "En az 2 aktif ücretsiz model gerekir" : "Aktif ücretsiz modellerden rastgele 2 model seç")">
-                                    <i class="bi bi-shuffle me-1"></i>Rastgele (ücretsiz)
+                                <input type="radio" class="btn-check" name="compare-selection" id="selection-manual" value="manual"
+                                       autocomplete="off" checked="@(!startRandom)" />
+                                <label class="btn btn-outline-secondary text-nowrap" for="selection-manual" title="Karşılaştırılacak iki modeli kendin seç">
+                                    <i class="bi bi-cpu me-1"></i>Model seçimi
                                 </label>
                             </div>
                         </div>
 
-                        <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap"
+                        <div id="compare-options" class="d-flex align-items-center @(isCompare ? "" : "d-none")">
+                            <input asp-for="UseRandomModels" type="checkbox" id="UseRandomModels" class="d-none" />
+                            @* Kör mod, diğer kontrollerle aynı görünümde basılı kalan bir düğmedir. *@
+                            <input asp-for="IsBlind" type="checkbox" class="btn-check" id="IsBlind" autocomplete="off" />
+                            <label class="btn btn-sm btn-outline-secondary text-nowrap" for="IsBlind"
+                                   title="Model adları değerlendirmeden sonra açılır; kör değerlendirmeler Elo puanını günceller">
+                                <i class="bi bi-eye-slash me-1"></i>Kör mod
+                            </label>
+                        </div>
+
+                        <button type="button" class="btn btn-sm btn-outline-secondary text-nowrap" id="params-toggle"
                                 data-bs-toggle="collapse" data-bs-target="#system-prompt-box" aria-expanded="false">
                             <i class="bi bi-sliders"></i><span class="d-none d-sm-inline ms-1" id="params-toggle-label">@(isCompare ? "Parametreler" : "System prompt")</span>
                         </button>
@@ -268,7 +289,7 @@ else
             </div>
         }
 
-        <div class="text-center mt-3 small">
+        <div class="text-center mt-3 small new-chat-history-link">
             <a asp-controller="Chat" asp-action="Index" class="text-muted">
                 <i class="bi bi-chat-left-text me-1"></i>Geçmiş sohbet ve karşılaştırmalarım
             </a>

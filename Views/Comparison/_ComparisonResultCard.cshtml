@@ -13,14 +13,18 @@
 
     var hideModelIdentity = isBlind && !hasVote;
 
-    var modelName = hideModelIdentity ? "Gizli model (oydan sonra açılır)" : (Model.ModelCatalog?.DisplayName ?? "Bilinmeyen model");
+    // Kör modda oy verilene kadar yalnızca "Model A / Model B" rozeti görünür, model adı yazılmaz.
+    var modelName = hideModelIdentity ? null : (Model.ModelCatalog?.DisplayName ?? "Bilinmeyen model");
 }
 
 <div class="comparison-card shadow-sm" data-slot="@Model.Slot" @(isPending ? "data-pending=\"true\"" : "")>
     <div class="comparison-card-header">
         <div class="d-flex align-items-center gap-2 text-truncate flex-wrap">
             <span class="badge @badgeClass">@slotLabel</span>
-            <span class="fw-semibold text-truncate @(hideModelIdentity ? "text-muted fst-italic" : "")">@modelName</span>
+            @if (modelName is not null)
+            {
+                <span class="fw-semibold text-truncate">@modelName</span>
+            }
             @if (Model.ModelCatalog?.IsFree == true && !hideModelIdentity)
             {
                 <span class="badge bg-success">Ücretsiz</span>
@@ -57,7 +61,7 @@
         }
         else
         {
-            <div class="comparison-output">@Model.Output</div>
+            <div class="comparison-output markdown-body">@MarkdownRenderer.ToHtml(Model.Output)</div>
         }
     </div>
 

@@ -1,0 +1,85 @@
+@using System.Globalization
+@using PromptLab.Models
+@model Comparison
+
+@{
+    var vote = Model.Vote;
+    var resultA = Model.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.A);
+    var resultB = Model.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.B);
+    var nameA = resultA?.ModelCatalog?.DisplayName ?? "Bilinmeyen model";
+    var nameB = resultB?.ModelCatalog?.DisplayName ?? "Bilinmeyen model";
+
+    var choiceText = vote?.Choice switch
+    {
+        VoteChoice.A => "Model A daha uygun",
+        VoteChoice.B => "Model B daha uygun",
+        VoteChoice.Tie => "Fark yok",
+        VoteChoice.BothBad => "İkisi de uygun değil",
+        _ => "-"
+    };
+
+    var showElo = Model.IsBlind && vote?.EloChangeA is not null && vote.EloChangeB is not null;
+
+    string FormatChange(double change)
+    {
+        var rounded = Math.Round(change, MidpointRounding.AwayFromZero);
+        return rounded > 0 ? $"+{rounded:0}" : rounded.ToString("0", CultureInfo.InvariantCulture);
+    }
+
+    string ChangeClass(double change)
+    {
+        var rounded = Math.Round(change, MidpointRounding.AwayFromZero);
+        return rounded > 0 ? "text-bg-success" : rounded < 0 ? "text-bg-danger" : "text-bg-secondary";
+    }
+}
+
+@if (vote is not null)
+{
+    <div class="card border-success-subtle shadow-sm" id="vote-result">
+        <div class="card-body py-3">
+            <div class="d-flex align-items-center gap-2 mb-3">
+                <i class="bi bi-check-circle-fill text-success"></i>
+                <span class="fw-semibold">Değerlendirmen kaydedildi:</span>
+                <span>@choiceText</span>
+            </div>
+
+            <div class="row g-2">
+                <div class="col-sm-6">
+                    <div class="d-flex align-items-center justify-content-between gap-2 border rounded px-3 py-2 h-100 @(vote.Choice == VoteChoice.A ? "border-primary" : "")">
+                        <div class="text-truncate">
+                            <span class="badge text-bg-primary me-1">Model A</span>
+                            <span class="fw-semibold">@nameA</span>
+                        </div>
+                        @if (showElo)
+                        {
+                            <span class="badge @ChangeClass(vote.EloChangeA!.Value)" title="Elo değişimi">@FormatChange(vote.EloChangeA.Value) Elo</span>
+                        }
+                    </div>
+                </div>
+                <div class="col-sm-6">
+                    <div class="d-flex align-items-center justify-content-between gap-2 border rounded px-3 py-2 h-100 @(vote.Choice == VoteChoice.B ? "border-dark" : "")">
+                        <div class="text-truncate">
+                            <span class="badge text-bg-dark me-1">Model B</span>
+                            <span class="fw-semibold">@nameB</span>
+                        </div>
+                        @if (showElo)
+                        {
+                            <span class="badge @ChangeClass(vote.EloChangeB!.Value)" title="Elo değişimi">@FormatChange(vote.EloChangeB.Value) Elo</span>
+                        }
+                    </div>
+                </div>
+            </div>
+
+            <div class="small text-muted mt-2">
+                @if (showElo)
+                {
+                    <i class="bi bi-eye-slash me-1"></i><text>Kör değerlendirme olduğu için modellerin Elo puanına yansıtıldı.</text>
+                }
+                else
+                {
+                    <i class="bi bi-info-circle me-1"></i><text>Model adları açıkken yapılan değerlendirmeler Elo puanını etkilemez; tarafsız sıralama için kör mod kullanılır.</text>
+                }
+            </div>
+        </div>
+    </div>
+}
