@@ -326,6 +326,9 @@ namespace PromptLab.Migrations
                     b.Property<double?>("Temperature")
                         .HasColumnType("double precision");
 
+                    b.Property<bool>("UseRandomModels")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("UserId")
                         .IsRequired()
                         .HasColumnType("text");
@@ -508,6 +511,12 @@ namespace PromptLab.Migrations
 
                     b.Property<int>("ComparisonId")
                         .HasColumnType("integer");
+
+                    b.Property<double?>("EloChangeA")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("EloChangeB")
+                        .HasColumnType("double precision");
 
                     b.Property<string>("Note")
                         .HasMaxLength(500)

@@ -29,33 +29,29 @@
     {
         <div id="vote-buttons-panel" class="card border-0 bg-light-subtle shadow-sm">
             <div class="card-body text-center py-3">
-                <p class="fw-semibold mb-2">Hangi model daha iyi yanıt verdi?</p>
+                <p class="fw-semibold mb-2">Hangi yanıt ihtiyacını daha iyi karşılıyor?</p>
                 <div class="d-flex flex-wrap justify-content-center gap-2" role="group" aria-label="Oylama seçenekleri">
                     <button type="button" class="btn btn-outline-primary vote-btn" data-choice="@VoteChoice.A" disabled="@(!canVoteNow)">
-                        <i class="bi bi-arrow-left-circle me-1"></i>A daha iyi
+                        <i class="bi bi-arrow-left-circle me-1"></i>A daha uygun
                     </button>
                     <button type="button" class="btn btn-outline-dark vote-btn" data-choice="@VoteChoice.B" disabled="@(!canVoteNow)">
-                        B daha iyi<i class="bi bi-arrow-right-circle ms-1"></i>
+                        B daha uygun<i class="bi bi-arrow-right-circle ms-1"></i>
                     </button>
                     <button type="button" class="btn btn-outline-secondary vote-btn" data-choice="@VoteChoice.Tie" disabled="@(!canVoteNow)">
-                        <i class="bi bi-dash-circle me-1"></i>Berabere
+                        <i class="bi bi-dash-circle me-1"></i>Fark yok
                     </button>
                     <button type="button" class="btn btn-outline-danger vote-btn" data-choice="@VoteChoice.BothBad" disabled="@(!canVoteNow)">
-                        <i class="bi bi-hand-thumbs-down me-1"></i>İkisi de kötü
+                        <i class="bi bi-hand-thumbs-down me-1"></i>İkisi de uygun değil
                     </button>
                 </div>
                 <div class="alert alert-danger d-none mt-3 mb-0 small" id="vote-error" role="alert"></div>
             </div>
         </div>
     }
-    @* Bilal'in oy sonrası sonuç partial view'ı buraya render edilecek *@
     <div id="vote-result-container" class="mt-3">
         @if (hasVote)
         {
-            <div class="alert alert-success mb-0">
-                <i class="bi bi-check-circle me-1"></i>
-                Bu karşılaştırma için oyunuz kaydedildi (<strong>@Model!.Vote!.Choice</strong>).
-            </div>
+            <partial name="_VoteResult" model="Model" />
         }
     </div>
 </div>

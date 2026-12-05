@@ -48,6 +48,7 @@ builder.Services.AddMemoryCache();
 builder.Services.AddScoped<ApiKeyService>();
 builder.Services.AddScoped<ChatService>();
 builder.Services.AddScoped<ComparisonService>();
+builder.Services.AddScoped<EloService>();
 
 var app = builder.Build();
 

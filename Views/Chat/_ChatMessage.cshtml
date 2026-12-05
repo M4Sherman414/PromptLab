@@ -11,7 +11,14 @@
 <div class="chat-row @(isUser ? "chat-row-user" : "chat-row-assistant")">
     <div class="chat-bubble">
         <div class="chat-author">@(isUser ? "Siz" : modelName)</div>
-        <div class="chat-content">@Model.Content</div>
+        @if (isUser)
+        {
+            <div class="chat-content">@Model.Content</div>
+        }
+        else
+        {
+            <div class="chat-content markdown-body">@MarkdownRenderer.ToHtml(Model.Content)</div>
+        }
         @if (!isUser)
         {
             @* data-* değerlerini chat.js okuyup sohbet toplamlarını hesaplar. *@

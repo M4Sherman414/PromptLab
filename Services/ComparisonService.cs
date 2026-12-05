@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Net;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using Microsoft.EntityFrameworkCore;
 using PromptLab.Data;
 using PromptLab.Models;
@@ -30,8 +31,14 @@ public sealed record ComparisonStreamDelta(string Text) : ComparisonStreamEvent;
 
 public sealed record ComparisonStreamCompleted(ComparisonResult Result) : ComparisonStreamEvent;
 
+/// <summary>Slottaki model hata verdi ve yerine yeni bir rastgele model atandı; akış yeni modelle baştan başlıyor.</summary>
+public sealed record ComparisonStreamModelReplaced(ComparisonResult Result, string Reason) : ComparisonStreamEvent;
+
 public class ComparisonService
 {
+    /// <summary>Rastgele modda bir slot için en fazla kaç kez yeni model denenir.</summary>
+    private const int MaxModelReplacements = 3;
+
     private readonly ApplicationDbContext _db;
     private readonly OpenRouterClient _client;
     private readonly ApiKeyService _apiKeys;
@@ -111,6 +118,7 @@ public class ComparisonService
             Temperature = request.Temperature,
             MaxTokens = request.MaxTokens,
             IsBlind = request.IsBlind,
+            UseRandomModels = request.UseRandomModels,
             CreatedAt = DateTime.UtcNow,
             ComparisonResults = new List<ComparisonResult>
             {
@@ -226,6 +234,8 @@ public class ComparisonService
     /// <summary>
     /// Tek bir slotun cevabını OpenRouter üzerinden parça parça akıtır; akış başarıyla bitince
     /// TTFT dahil tüm ölçümleri ve metni veritabanına kaydeder.
+    /// Rastgele modda model henüz metin üretmeden "kullanılamıyor" türünde bir hata verirse
+    /// (404, 408, 429, 502, 503) slota yeni bir rastgele ücretsiz model atanır ve akış onunla yeniden başlar.
     /// </summary>
     public async IAsyncEnumerable<ComparisonStreamEvent> StreamSlotAsync(
         PreparedSlot prepared,
@@ -238,31 +248,115 @@ public class ComparisonService
         }
 
         var result = prepared.Result;
-        var model = result.ModelCatalog!;
         var comparison = result.Comparison!;
+        var triedModelIds = new HashSet<int>();
+        var replacements = 0;
 
-        await foreach (var streamEvent in _client.StreamChatAsync(
-                           prepared.ApiKey!,
-                           model.OpenRouterModelId,
-                           prepared.Messages,
-                           comparison.Temperature,
-                           comparison.MaxTokens,
-                           ct))
+        while (true)
         {
-            switch (streamEvent)
-            {
-                case OpenRouterStreamDelta delta:
-                    yield return new ComparisonStreamDelta(delta.Text);
-                    break;
+            var model = result.ModelCatalog!;
+            triedModelIds.Add(model.Id);
 
-                case OpenRouterStreamCompleted completed:
-                    var elapsedMs = completed.Result.LatencyMs ?? 0;
-                    ApplyCompletedResult(result, model, completed.Result, elapsedMs);
-                    await _db.SaveChangesAsync(CancellationToken.None);
-                    yield return new ComparisonStreamCompleted(result);
-                    break;
+            var receivedContent = false;
+            OpenRouterException? replaceableError = null;
+
+            await using (var stream = _client.StreamChatAsync(
+                                 prepared.ApiKey!,
+                                 model.OpenRouterModelId,
+                                 prepared.Messages,
+                                 comparison.Temperature,
+                                 comparison.MaxTokens,
+                                 ct)
+                             .GetAsyncEnumerator(ct))
+            {
+                while (true)
+                {
+                    OpenRouterStreamEvent streamEvent;
+                    try
+                    {
+                        if (!await stream.MoveNextAsync())
+                        {
+                            break;
+                        }
+
+                        streamEvent = stream.Current;
+                    }
+                    catch (OpenRouterException ex) when (
+                        comparison.UseRandomModels
+                        && !receivedContent
+                        && replacements < MaxModelReplacements
+                        && IsModelUnavailable(ex))
+                    {
+                        replaceableError = ex;
+                        break;
+                    }
+
+                    switch (streamEvent)
+                    {
+                        case OpenRouterStreamDelta delta:
+                            receivedContent = true;
+                            yield return new ComparisonStreamDelta(delta.Text);
+                            break;
+
+                        case OpenRouterStreamCompleted completed:
+                            var elapsedMs = completed.Result.LatencyMs ?? 0;
+                            ApplyCompletedResult(result, model, completed.Result, elapsedMs);
+                            await _db.SaveChangesAsync(CancellationToken.None);
+                            yield return new ComparisonStreamCompleted(result);
+                            break;
+                    }
+                }
             }
+
+            if (replaceableError is null)
+            {
+                yield break;
+            }
+
+            var replacement = await PickReplacementModelAsync(result, triedModelIds, ct);
+            if (replacement is null)
+            {
+                // Denenecek başka model kalmadı: asıl hatayı olduğu gibi kaydedilmek üzere ilet.
+                ExceptionDispatchInfo.Throw(replaceableError);
+            }
+
+            replacements++;
+            result.ModelId = replacement.Id;
+            result.ModelCatalog = replacement;
+            await _db.SaveChangesAsync(CancellationToken.None);
+
+            yield return new ComparisonStreamModelReplaced(result, replaceableError.Message);
         }
+    }
+
+    /// <summary>Modelin kendisinden kaynaklanan, başka bir modelle denenince düzelebilecek hatalar.</summary>
+    private static bool IsModelUnavailable(OpenRouterException ex) => (int?)ex.StatusCode switch
+    {
+        404 or 408 or 429 or 502 or 503 => true,
+        _ => false
+    };
+
+    /// <summary>
+    /// Slot için daha önce denenmemiş ve diğer slotta kullanılmayan rastgele bir aktif ücretsiz model seçer.
+    /// </summary>
+    private async Task<ModelCatalog?> PickReplacementModelAsync(
+        ComparisonResult result,
+        HashSet<int> triedModelIds,
+        CancellationToken ct)
+    {
+        var otherSlotModelIds = await _db.ComparisonResults
+            .AsNoTracking()
+            .Where(r => r.ComparisonId == result.ComparisonId && r.Slot != result.Slot)
+            .Select(r => r.ModelId)
+            .ToListAsync(ct);
+
+        var candidates = await _db.ModelCatalogs
+            .Where(m => m.IsActive && m.IsFree
+                        && !triedModelIds.Contains(m.Id)
+                        && !otherSlotModelIds.Contains(m.Id))
+            .ToListAsync(ct);
+
+        return candidates.Count == 0 ? null : candidates[Random.Shared.Next(candidates.Count)];
     }
 
     /// <summary>
@@ -310,6 +404,7 @@ public class ComparisonService
             Temperature = request.Temperature,
             MaxTokens = request.MaxTokens,
             IsBlind = request.IsBlind,
+            UseRandomModels = request.UseRandomModels,
             CreatedAt = DateTime.UtcNow,
             ComparisonResults = new List<ComparisonResult> { resultA, resultB }
         };
