@@ -30,6 +30,13 @@ namespace PromptLab.Models
         // Modeller rastgele seçildiyse, hata veren model akış sırasında başka bir rastgele modelle değiştirilebilir.
         public bool UseRandomModels { get; set; }
 
+        public int? TournamentId { get; set; }
+
+        [ForeignKey(nameof(TournamentId))]
+        public Tournament? Tournament { get; set; }
+
+        public int? RoundNumber { get; set; }
+
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
         // Navigation Properties
