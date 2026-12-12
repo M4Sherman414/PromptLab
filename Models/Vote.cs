@@ -21,5 +21,11 @@ namespace PromptLab.Models
         public string? Note { get; set; }
 
         public DateTime VotedAt { get; set; } = DateTime.UtcNow;
+
+        // Kör modda oy verildiğinde modellerin Elo puanındaki değişim (sonuç ekranında gösterilir).
+        // Açık modda Elo değişmediği için null kalır.
+        public double? EloChangeA { get; set; }
+
+        public double? EloChangeB { get; set; }
     }
 }

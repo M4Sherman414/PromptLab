@@ -27,6 +27,9 @@ namespace PromptLab.Models
 
         public bool IsBlind { get; set; }
 
+        // Modeller rastgele seçildiyse, hata veren model akış sırasında başka bir rastgele modelle değiştirilebilir.
+        public bool UseRandomModels { get; set; }
+
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
         // Navigation Properties

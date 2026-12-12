@@ -11,7 +11,14 @@
 <div class="chat-row @(isUser ? "chat-row-user" : "chat-row-assistant")">
     <div class="chat-bubble">
         <div class="chat-author">@(isUser ? "Siz" : modelName)</div>
-        <div class="chat-content">@Model.Content</div>
+        @if (isUser)
+        {
+            <div class="chat-content">@Model.Content</div>
+        }
+        else
+        {
+            <div class="chat-content markdown-body">@MarkdownRenderer.ToHtml(Model.Content)</div>
+        }
         @if (!isUser)
         {
             @* data-* değerlerini chat.js okuyup sohbet toplamlarını hesaplar. *@
@@ -19,6 +26,7 @@
                  data-input-tokens="@(Model.InputTokens ?? 0)"
                  data-output-tokens="@(Model.OutputTokens ?? 0)"
                  data-latency-ms="@(Model.LatencyMs ?? 0)"
+                 data-ttft-ms="@(Model.TimeToFirstTokenMs?.ToString() ?? "")"
                  data-cost="@cost.ToString(CultureInfo.InvariantCulture)">
                 <span title="Input tokens: modele gönderilen token sayısı (sohbet geçmişi dahil)">
                     <i class="bi bi-box-arrow-in-right"></i> @(Model.InputTokens ?? 0) input
@@ -30,6 +38,12 @@
                 <span title="Latency: isteğin toplam süresi">
                     <i class="bi bi-stopwatch"></i> @((Model.LatencyMs ?? 0).ToString("N0", CultureInfo.GetCultureInfo("tr-TR"))) ms
                 </span>
+                @if (Model.TimeToFirstTokenMs is int ttft)
+                {
+                    <span title="TTFT (time to first token): ilk parçanın gelme süresi">
+                        <i class="bi bi-lightning-charge"></i> TTFT @ttft.ToString("N0", CultureInfo.GetCultureInfo("tr-TR")) ms
+                    </span>
+                }
                 <span title="Cost: tahmini maliyet (USD)">
                     <i class="bi bi-currency-dollar"></i>@cost.ToString("0.######", CultureInfo.InvariantCulture)
                 </span>
