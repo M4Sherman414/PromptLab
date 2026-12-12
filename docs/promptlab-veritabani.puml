@@ -55,6 +55,9 @@ entity "Comparison" as Comparison {
   Temperature : double?
   MaxTokens : int?
   IsBlind : bool
+  UseRandomModels : bool
+  TournamentId : int? <<FK>>
+  RoundNumber : int?
   CreatedAt : DateTime
 }
 
@@ -81,6 +84,8 @@ entity "Vote" as Vote {
   Choice : A / B / Tie / BothBad
   Note : string?
   VotedAt : DateTime
+  EloChangeA : double?
+  EloChangeB : double?
 }
 
 entity "ModelStat" as Stat {
@@ -94,6 +99,60 @@ entity "ModelStat" as Stat {
   UpdatedAt : DateTime
 }
 
+entity "ChatSession" as Chat {
+  * Id : int <<PK>>
+  --
+  UserId : string <<FK>>
+  ModelId : int <<FK>>
+  Title : string
+  SystemPrompt : text?
+  CreatedAt : DateTime
+  UpdatedAt : DateTime
+}
+
+entity "ChatMessage" as Message {
+  * Id : int <<PK>>
+  --
+  ChatSessionId : int <<FK>>
+  Role : System / User / Assistant
+  Content : text
+  InputTokens : int?
+  OutputTokens : int?
+  LatencyMs : int?
+  TimeToFirstTokenMs : int?
+  EstimatedCost : decimal?
+  CreatedAt : DateTime
+}
+
+entity "Tournament" as Tournament {
+  * Id : int <<PK>>
+  --
+  UserId : string <<FK>>
+  SystemPrompt : text?
+  UserPrompt : text
+  Temperature : double?
+  MaxTokens : int?
+  IsBlind : bool
+  UseRandomModels : bool
+  Status : InProgress / Completed
+  ChampionModelId : int? <<FK>>
+  CreatedAt : DateTime
+  CompletedAt : DateTime?
+}
+
+entity "TournamentCandidate" as Candidate {
+  * Id : int <<PK>>
+  --
+  TournamentId : int <<FK>>
+  ModelId : int <<FK>>
+  SeedOrder : int
+  Status : Waiting / King / Eliminated / Champion
+  EliminatedRound : int?
+  ..
+  unique (TournamentId, ModelId)
+  unique (TournamentId, SeedOrder)
+}
+
 Users ||--o{ UserRoles
 Roles ||--o{ UserRoles
 Users ||--o| ApiKey
@@ -102,5 +161,13 @@ Comparison ||--|{ Result
 Model ||--o{ Result
 Comparison ||--o| Vote
 Model ||--o| Stat
+Users ||--o{ Chat
+Model ||--o{ Chat
+Chat ||--o{ Message
+Users ||--o{ Tournament
+Tournament ||--|{ Candidate
+Model ||--o{ Candidate
+Tournament |o--o{ Comparison
+Model |o--o{ Tournament : şampiyon
 
 @enduml

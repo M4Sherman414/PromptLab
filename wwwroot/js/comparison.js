@@ -3,30 +3,11 @@
 (function () {
     "use strict";
 
-    // --- Akış sırasında kaydırma (sohbet uygulamalarındaki standart davranış) ---
-    // Kullanıcı en alttaysa ekran büyüyen cevabı takip eder; yukarı kaydırdıysa okumasını bölmeyiz.
-    // Ana sayfada kayan alan #battle-stage, Result sayfasında sayfanın kendisidir.
-    function getScroller() {
-        const stage = document.getElementById("battle-stage");
-        if (stage && stage.scrollHeight > stage.clientHeight
-            && getComputedStyle(stage).overflowY === "auto") {
-            return stage;
-        }
-        return document.scrollingElement || document.documentElement;
-    }
-
-    function isPinnedToBottom(scroller) {
-        return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
-    }
-
-    // İçeriği değiştirir; kullanıcı en alttaysa değişiklikten sonra da en altta kalır.
+    // --- Akış sırasında kaydırma ---
+    // Kullanıcı cevapları okuyacağı için sayfa akışla birlikte aşağı kaydırılmaz; cevaplar
+    // kartların içinde büyür, kullanıcı nerede duruyorsa orada kalır.
     function updateFollowing(change) {
-        const scroller = getScroller();
-        const pinned = isPinnedToBottom(scroller);
         change();
-        if (pinned) {
-            getScroller().scrollTop = getScroller().scrollHeight;
-        }
     }
 
     function isSlotPending(slot) {
@@ -64,16 +45,10 @@
         }
     }
 
-    // İki model de bitince oylama belirir; kullanıcı takipteyse oylama yumuşakça görünür alana gelir.
+    // İki model de bitince oylama belirir (sayfa kaydırılmaz).
     function finishBattle(comparisonId) {
-        const scroller = getScroller();
-        const pinned = isPinnedToBottom(scroller);
         updateBattleStatus();
         updateVoteSectionState(comparisonId);
-        if (pinned) {
-            const target = getScroller();
-            target.scrollTo({ top: target.scrollHeight, behavior: "smooth" });
-        }
     }
 
         function updateVoteSectionState(comparisonId) {
@@ -395,7 +370,7 @@
                     '</div>' +
                     '<span class="spinner-border spinner-border-sm text-secondary" aria-hidden="true"></span>' +
                 '</div>' +
-                '<div class="comparison-card-body d-flex align-items-center">' +
+                '<div class="comparison-card-body d-flex align-items-start">' +
                     '<div class="chat-typing">' +
                         '<span></span><span></span><span></span>' +
                         '<small class="text-muted ms-2">yanıt bekleniyor…</small>' +
@@ -501,7 +476,7 @@
                         if (!outputEl) {
                             cardBody = container.querySelector(".comparison-card-body");
                             if (cardBody) {
-                                cardBody.classList.remove("d-flex", "align-items-center");
+                                cardBody.classList.remove("d-flex", "align-items-start", "align-items-center");
                                 cardBody.innerHTML = '<div class="comparison-output markdown-body comparison-streaming"></div>';
                                 outputEl = cardBody.querySelector(".comparison-output");
                             }

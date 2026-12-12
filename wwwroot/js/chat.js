@@ -33,7 +33,32 @@
 
     function scrollToBottom() {
         messages.scrollTop = messages.scrollHeight;
+        lastScrollTop = messages.scrollTop;
     }
+
+    // Akış sırasında takip, mesafe eşiğine göre değil kullanıcının hareketine göre belirlenir:
+    // yukarı doğru en ufak hareket takibi bırakır, kullanıcı kendisi en alta inince takip yeniden başlar.
+    let following = true;
+    let lastScrollTop = 0;
+    let touchStartY = null;
+
+    messages.addEventListener("wheel", function (e) {
+        if (e.deltaY < 0) following = false;
+    }, { passive: true });
+    messages.addEventListener("touchstart", function (e) {
+        touchStartY = e.touches[0] ? e.touches[0].clientY : null;
+    }, { passive: true });
+    messages.addEventListener("touchmove", function (e) {
+        if (touchStartY !== null && e.touches[0] && e.touches[0].clientY > touchStartY + 4) following = false;
+    }, { passive: true });
+    messages.addEventListener("scroll", function () {
+        if (messages.scrollTop < lastScrollTop - 2) {
+            following = false;
+        } else if (isNearBottom()) {
+            following = true;
+        }
+        lastScrollTop = messages.scrollTop;
+    }, { passive: true });
 
     function autoResize() {
         prompt.style.height = "auto";
@@ -50,6 +75,7 @@
         if (value) {
             // "yazıyor…" balonu her zaman listenin en altında dursun.
             messages.appendChild(typing);
+            following = true; // Kullanıcı mesaj gönderdi: yeni cevabı takip et.
             scrollToBottom();
         }
     }
@@ -134,7 +160,7 @@
 
     // Kullanıcı yukarı kaydırıp eski mesajları okuyorsa akış onu aşağı çekmesin.
     function isNearBottom() {
-        return messages.scrollHeight - messages.scrollTop - messages.clientHeight < 80;
+        return messages.scrollHeight - messages.scrollTop - messages.clientHeight < 40;
     }
 
     // fetch cevabının gövdesini Server-Sent Events olarak okur.
@@ -226,7 +252,7 @@
                         typing.classList.add("d-none");
                         messages.insertBefore(streaming.row, typing);
                     }
-                    const follow = isNearBottom();
+                    const follow = following;
                     // Sunucu o ana kadarki cevabın tamamını, Markdown'dan güvenli şekilde çevrilmiş HTML olarak gönderir.
                     if (typeof data.html === "string") {
                         streaming.content.innerHTML = data.html;
@@ -279,8 +305,8 @@
             showError(err.message || "Beklenmeyen bir hata oluştu.");
         } finally {
             setBusy(false);
-            prompt.focus();
-            scrollToBottom();
+            prompt.focus({ preventScroll: true });
+            if (following) scrollToBottom();
         }
     }
 

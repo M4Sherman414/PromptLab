@@ -50,6 +50,7 @@ builder.Services.AddScoped<ChatService>();
 builder.Services.AddScoped<ComparisonService>();
 builder.Services.AddScoped<EloService>();
 builder.Services.AddScoped<TournamentService>();
+builder.Services.AddScoped<LeaderboardService>();
 
 var app = builder.Build();
 

@@ -1,0 +1,247 @@
+@using System.Globalization
+@using System.Text.Json
+@model PromptLab.Models.ViewModels.LeaderboardViewModel
+@{
+    ViewData["Title"] = "Sıralama";
+    var inv = CultureInfo.InvariantCulture;
+
+    // Grafikler için sade bir veri seti; ad ve sayılar dışında bir şey gönderilmez.
+    var chartData = Model.Rows.Select(r => new
+    {
+        name = r.DisplayName,
+        elo = Math.Round(r.EloRating, 1),
+        winRate = Math.Round(r.WinRate * 100, 1),
+        matches = r.Matches,
+        latency = r.AvgLatencyMs.HasValue ? Math.Round(r.AvgLatencyMs.Value) : (double?)null,
+        cost = r.AvgCost
+    });
+    var chartJson = JsonSerializer.Serialize(chartData);
+}
+
+@section Styles {
+    <style>
+        .leaderboard-table td, .leaderboard-table th { vertical-align: middle; white-space: nowrap; }
+        .leaderboard-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+        .rank-badge { width: 2rem; height: 2rem; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; font-weight: 600; }
+        .rank-1 { background: #f5c542; color: #3d2f00; }
+        .rank-2 { background: #c9ced6; color: #2b2f36; }
+        .rank-3 { background: #d79a63; color: #3a1f07; }
+        .chart-box { position: relative; height: 360px; }
+    </style>
+}
+
+<div class="mx-auto" style="max-width: 1180px;">
+    <div class="d-flex justify-content-between align-items-end flex-wrap gap-2 mb-4">
+        <div>
+            <h1 class="h4 mb-1"><i class="bi bi-bar-chart-line me-2 text-primary"></i>Model sıralaması</h1>
+            <p class="text-muted mb-0">
+                Elo puanı yalnızca kör modda verilen oylarla değişir. Latency ve cost bütün hatasız cevapların ortalamasıdır.
+            </p>
+        </div>
+        @if (Model.Rows.Count > 0)
+        {
+            <div class="small text-muted">
+                <span class="badge text-bg-light border">@Model.Rows.Count model</span>
+                <span class="badge text-bg-light border">@Model.TotalMatches kör maç</span>
+            </div>
+        }
+    </div>
+
+    @if (Model.Rows.Count == 0)
+    {
+        <div class="card">
+            <div class="card-body text-center py-5">
+                <i class="bi bi-trophy fs-1 text-muted"></i>
+                <h2 class="h5 mt-3">Henüz sıralama yok</h2>
+                <p class="text-muted">Kör modda bir karşılaştırma ya da turnuva oylandığında modeller burada sıralanır.</p>
+                <div class="d-flex justify-content-center gap-2 flex-wrap">
+                    <a asp-controller="Home" asp-action="Index" asp-route-mode="compare" class="btn btn-outline-primary">
+                        <i class="bi bi-layout-split me-1"></i>Karşılaştırma yap
+                    </a>
+                    <a asp-controller="Tournament" asp-action="Create" class="btn btn-primary">
+                        <i class="bi bi-trophy me-1"></i>Turnuva başlat
+                    </a>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="row g-3 mb-3">
+            <div class="col-lg-6">
+                <div class="card h-100">
+                    <div class="card-body">
+                        <h2 class="h6">Elo puanı</h2>
+                        <div class="chart-box"><canvas id="elo-chart" aria-label="Modellerin Elo puanı" role="img"></canvas></div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-lg-6">
+                <div class="card h-100">
+                    <div class="card-body">
+                        <h2 class="h6">Hız ve kalite <span class="small text-muted fw-normal">(ortalama latency – Elo)</span></h2>
+                        <div class="chart-box"><canvas id="speed-chart" aria-label="Ortalama latency ve Elo puanı" role="img"></canvas></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="table-responsive">
+                <table class="table table-hover mb-0 leaderboard-table">
+                    <thead class="table-light">
+                        <tr>
+                            <th scope="col">#</th>
+                            <th scope="col">Model</th>
+                            <th scope="col" class="num">Elo</th>
+                            <th scope="col" class="num" title="Galibiyet / Mağlubiyet / Beraberlik / İkisi de kötü">W / L / T / B</th>
+                            <th scope="col" class="num" title="Kazanılan maçların bütün oylanmış maçlara oranı">Kazanma oranı</th>
+                            <th scope="col" class="num">Ort. latency</th>
+                            <th scope="col" class="num">Ort. cost</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var r in Model.Rows)
+                        {
+                            <tr>
+                                <td>
+                                    <span class="rank-badge @(r.Rank <= 3 ? $"rank-{r.Rank}" : "text-muted")">@r.Rank</span>
+                                </td>
+                                <td>
+                                    <div class="fw-semibold">
+                                        @r.DisplayName
+                                        @if (r.IsFree)
+                                        {
+                                            <span class="badge text-bg-success-subtle text-success-emphasis border ms-1">Ücretsiz</span>
+                                        }
+                                        @if (!r.IsActive)
+                                        {
+                                            <span class="badge text-bg-secondary ms-1">Pasif</span>
+                                        }
+                                    </div>
+                                    <div class="small text-muted">@r.OpenRouterModelId</div>
+                                </td>
+                                <td class="num fw-semibold">@r.EloRating.ToString("0", inv)</td>
+                                <td class="num">
+                                    <span class="text-success">@r.Wins</span> /
+                                    <span class="text-danger">@r.Losses</span> /
+                                    <span>@r.Ties</span> /
+                                    <span class="text-muted">@r.BothBad</span>
+                                </td>
+                                <td class="num">
+                                    @((r.WinRate * 100).ToString("0", inv))%
+                                    <div class="progress mt-1" style="height: 4px;" role="presentation">
+                                        <div class="progress-bar" style="width: @((r.WinRate * 100).ToString("0.#", inv))%"></div>
+                                    </div>
+                                </td>
+                                <td class="num">
+                                    @if (r.AvgLatencyMs.HasValue)
+                                    {
+                                        @((r.AvgLatencyMs.Value / 1000).ToString("0.0", inv))<text> s</text>
+                                    }
+                                    else
+                                    {
+                                        <span class="text-muted">–</span>
+                                    }
+                                </td>
+                                <td class="num">
+                                    @if (r.AvgCost is null)
+                                    {
+                                        <span class="text-muted">–</span>
+                                    }
+                                    else if (r.AvgCost == 0)
+                                    {
+                                        <span class="text-muted">$0</span>
+                                    }
+                                    else
+                                    {
+                                        @("$" + r.AvgCost.Value.ToString("0.######", inv))
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    }
+</div>
+
+@section Scripts {
+    @if (Model.Rows.Count > 0)
+    {
+        <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+        <script>
+            (() => {
+                const rows = @Html.Raw(chartJson);
+                const primary = getComputedStyle(document.documentElement).getPropertyValue('--bs-primary').trim() || '#0d6efd';
+
+                // Elo: en yüksek 15 model, yatay bar.
+                const top = rows.slice(0, 15);
+                new Chart(document.getElementById('elo-chart'), {
+                    type: 'bar',
+                    data: {
+                        labels: top.map(r => r.name),
+                        datasets: [{
+                            label: 'Elo',
+                            data: top.map(r => r.elo),
+                            backgroundColor: primary,
+                            borderRadius: 4
+                        }]
+                    },
+                    options: {
+                        indexAxis: 'y',
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                callbacks: {
+                                    afterLabel: ctx => {
+                                        const r = top[ctx.dataIndex];
+                                        return `Kazanma oranı: %${r.winRate} · ${r.matches} maç`;
+                                    }
+                                }
+                            }
+                        },
+                        scales: {
+                            // Elo 1000 civarında toplandığı için eksen sıfırdan başlatılmaz; farklar görünür kalır.
+                            x: { beginAtZero: false, grace: '5%' },
+                            y: { ticks: { autoSkip: false } }
+                        }
+                    }
+                });
+
+                // Hız – kalite: sol üst köşe hem hızlı hem iyi modeller.
+                const points = rows.filter(r => r.latency !== null)
+                    .map(r => ({ x: r.latency / 1000, y: r.elo, name: r.name, matches: r.matches }));
+                new Chart(document.getElementById('speed-chart'), {
+                    type: 'scatter',
+                    data: {
+                        datasets: [{
+                            label: 'Modeller',
+                            data: points,
+                            backgroundColor: /^#[0-9a-f]{6}$/i.test(primary) ? primary + 'b3' : primary,
+                            pointRadius: ctx => Math.min(14, 4 + Math.sqrt(ctx.raw?.matches ?? 0) * 1.5),
+                            pointHoverRadius: ctx => Math.min(16, 6 + Math.sqrt(ctx.raw?.matches ?? 0) * 1.5)
+                        }]
+                    },
+                    options: {
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                callbacks: {
+                                    label: ctx => `${ctx.raw.name}: Elo ${ctx.raw.y}, ${ctx.raw.x.toFixed(1)} s (${ctx.raw.matches} maç)`
+                                }
+                            }
+                        },
+                        scales: {
+                            x: { title: { display: true, text: 'Ortalama latency (s)' }, beginAtZero: true },
+                            y: { title: { display: true, text: 'Elo' }, grace: '5%' }
+                        }
+                    }
+                });
+            })();
+        </script>
+    }
+}

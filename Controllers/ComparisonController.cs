@@ -20,6 +20,7 @@ namespace PromptLab.Controllers;
 public class ComparisonController : Controller
 {
     private readonly ComparisonService _comparison;
+    private readonly TournamentService _tournament;
     private readonly EloService _elo;
     private readonly ApplicationDbContext _db;
     private readonly ApiKeyService _apiKeys;
@@ -31,6 +32,7 @@ public class ComparisonController : Controller
 
     public ComparisonController(
         ComparisonService comparison,
+        TournamentService tournament,
         EloService elo,
         ApplicationDbContext db,
         ApiKeyService apiKeys,
@@ -39,6 +41,7 @@ public class ComparisonController : Controller
         ILogger<ComparisonController> logger)
     {
         _comparison = comparison;
+        _tournament = tournament;
         _elo = elo;
         _db = db;
         _apiKeys = apiKeys;
@@ -207,7 +210,17 @@ public class ComparisonController : Controller
             _logger.LogWarning(ex, "Karşılaştırma akış hatası (Id {ComparisonId}, Slot {Slot}, Status {Status}).",
                 id, slot, ex.StatusCode);
             await _comparison.SaveSlotErrorAsync(prepared.Result, CurrentUserId, ex);
-            await WriteSlotErrorEventAsync(ex, id, prepared.Result, ct);
+
+            // Turnuvada yerine geçecek model kalmadıysa rakip hükmen kazanır ve sayfa sıradaki maça geçer.
+            string? walkoverUrl = null;
+            if (prepared.Result.Comparison?.TournamentId is int tournamentId
+                && ComparisonService.IsModelUnavailable(ex)
+                && await _tournament.AwardWalkoverAsync(id, CurrentUserId, CancellationToken.None))
+            {
+                walkoverUrl = Url.Action("Play", "Tournament", new { id = tournamentId });
+            }
+
+            await WriteSlotErrorEventAsync(ex, id, prepared.Result, ct, walkoverUrl);
         }
         catch (Exception ex)
         {
@@ -240,9 +253,9 @@ public class ComparisonController : Controller
         OpenRouterException ex,
         int comparisonId,
         ComparisonResult result,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? redirectUrl = null)
     {
-        string? redirectUrl = null;
         if (ex.StatusCode == HttpStatusCode.Unauthorized)
         {
             redirectUrl = Url.Action("Index", "ApiKey",

@@ -9,6 +9,16 @@ public record TournamentVoteOutcome(
     bool IsTournamentCompleted,
     int? ChampionModelId);
 
+public record TournamentCreateRequest(
+    IReadOnlyList<int> ModelIds,
+    bool UseRandomModels,
+    int RandomCount,
+    string UserPrompt,
+    string? SystemPrompt,
+    double? Temperature,
+    int? MaxTokens,
+    bool IsBlind);
+
 public class TournamentService
 {
     private readonly ApplicationDbContext _db;
@@ -35,6 +45,86 @@ public class TournamentService
             .Include(t => t.Comparisons)
                 .ThenInclude(c => c.Vote)
             .FirstOrDefaultAsync(t => t.Id == tournamentId && t.UserId == userId, ct);
+    }
+
+    /// <summary>
+    /// Yeni bir Kralın Tepesi turnuvası açar: Tournament kaydını ve adayları (Waiting) yazar.
+    /// Elle seçimde seçim sırası, rastgele seçimde karıştırılmış sıra meydan okuma sırası (SeedOrder) olur.
+    /// Maçlar burada açılmaz; ilk maçı Play ekranında EnsureCurrentMatchAsync oluşturur.
+    /// </summary>
+    public async Task<Tournament> CreateTournamentAsync(
+        string userId,
+        TournamentCreateRequest request,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.UserPrompt))
+        {
+            throw new ArgumentException("Turnuva için bir prompt yazın.");
+        }
+
+        List<int> modelIds;
+        if (request.UseRandomModels)
+        {
+            if (request.RandomCount is < 2 or > 16)
+            {
+                throw new ArgumentException("Rastgele aday sayısı 2 ile 16 arasında olmalıdır.");
+            }
+
+            var freeModelIds = await _db.ModelCatalogs
+                .AsNoTracking()
+                .Where(m => m.IsActive && m.IsFree)
+                .Select(m => m.Id)
+                .ToListAsync(ct);
+
+            if (freeModelIds.Count < request.RandomCount)
+            {
+                throw new InvalidOperationException(
+                    $"Rastgele seçim için yeterli aktif ücretsiz model yok (mevcut: {freeModelIds.Count}, istenen: {request.RandomCount}).");
+            }
+
+            modelIds = freeModelIds.OrderBy(_ => Random.Shared.Next()).Take(request.RandomCount).ToList();
+        }
+        else
+        {
+            modelIds = request.ModelIds.Distinct().ToList();
+            if (modelIds.Count is < 2 or > 16)
+            {
+                throw new ArgumentException("Turnuva için 2 ile 16 arasında farklı model seçin.");
+            }
+
+            var activeCount = await _db.ModelCatalogs
+                .AsNoTracking()
+                .CountAsync(m => m.IsActive && modelIds.Contains(m.Id), ct);
+            if (activeCount != modelIds.Count)
+            {
+                throw new InvalidOperationException("Seçilen modellerden biri bulunamadı veya aktif değil.");
+            }
+        }
+
+        var tournament = new Tournament
+        {
+            UserId = userId,
+            UserPrompt = request.UserPrompt.Trim(),
+            SystemPrompt = string.IsNullOrWhiteSpace(request.SystemPrompt) ? null : request.SystemPrompt.Trim(),
+            Temperature = request.Temperature,
+            MaxTokens = request.MaxTokens,
+            IsBlind = request.IsBlind,
+            UseRandomModels = request.UseRandomModels,
+            Status = TournamentStatus.InProgress,
+            CreatedAt = DateTime.UtcNow,
+            Candidates = modelIds
+                .Select((modelId, index) => new TournamentCandidate
+                {
+                    ModelId = modelId,
+                    SeedOrder = index + 1,
+                    Status = TournamentCandidateStatus.Waiting
+                })
+                .ToList()
+        };
+
+        _db.Tournaments.Add(tournament);
+        await _db.SaveChangesAsync(ct);
+        return tournament;
     }
 
     /// <summary>
@@ -268,6 +358,90 @@ public class TournamentService
         }
 
         await _db.SaveChangesAsync(ct);
+        return true;
+    }
+
+    public const string WalkoverNotePrefix = "Hükmen";
+
+    /// <summary>
+    /// Turnuva maçında bir model yanıt veremediyse ve yerine geçecek model kalmadıysa maçı hükmen sonuçlandırır:
+    /// hata veren aday elenir, rakibi kral (sırada aday yoksa şampiyon) olur.
+    /// Oy bir Vote kaydı olarak (Note ile) yazılır; kullanıcı oyu olmadığı için Elo ve ModelStats değişmez.
+    /// İki slot da hata verdiyse ya da maç zaten oylandıysa hiçbir şey yapmaz.
+    /// </summary>
+    public async Task<bool> AwardWalkoverAsync(int comparisonId, string userId, CancellationToken ct = default)
+    {
+        var comparison = await _db.Comparisons
+            .Include(c => c.ComparisonResults)
+            .Include(c => c.Vote)
+            .Include(c => c.Tournament)
+                .ThenInclude(t => t!.Candidates)
+            .FirstOrDefaultAsync(c => c.Id == comparisonId && c.UserId == userId && c.TournamentId != null, ct);
+
+        if (comparison?.Tournament is null
+            || comparison.Vote is not null
+            || comparison.Tournament.Status == TournamentStatus.Completed)
+        {
+            return false;
+        }
+
+        var errored = comparison.ComparisonResults.Where(r => !string.IsNullOrWhiteSpace(r.Error)).ToList();
+        if (errored.Count != 1)
+        {
+            return false;
+        }
+
+        var loserResult = errored[0];
+        var winnerResult = comparison.ComparisonResults.FirstOrDefault(r => r.Slot != loserResult.Slot);
+        if (winnerResult is null)
+        {
+            return false;
+        }
+
+        var candidates = comparison.Tournament.Candidates;
+        var winner = candidates.FirstOrDefault(c => c.ModelId == winnerResult.ModelId);
+        var loser = candidates.FirstOrDefault(c => c.ModelId == loserResult.ModelId);
+        if (winner is null || loser is null)
+        {
+            return false;
+        }
+
+        loser.Status = TournamentCandidateStatus.Eliminated;
+        loser.EliminatedRound = comparison.RoundNumber;
+
+        _db.Votes.Add(new Vote
+        {
+            ComparisonId = comparison.Id,
+            Choice = winnerResult.Slot == ResultSlot.A ? VoteChoice.A : VoteChoice.B,
+            Note = $"{WalkoverNotePrefix}: rakip model yanıt veremedi.",
+            VotedAt = DateTime.UtcNow
+        });
+
+        var hasNextChallenger = candidates.Any(c =>
+            c.Id != winner.Id && c.Status == TournamentCandidateStatus.Waiting);
+
+        if (hasNextChallenger)
+        {
+            winner.Status = TournamentCandidateStatus.King;
+        }
+        else
+        {
+            winner.Status = TournamentCandidateStatus.Champion;
+            comparison.Tournament.Status = TournamentStatus.Completed;
+            comparison.Tournament.ChampionModelId = winner.ModelId;
+            comparison.Tournament.CompletedAt = DateTime.UtcNow;
+        }
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // Bu arada kullanıcı oy verdi ya da diğer istek maçı kapattı (Vote benzersiz).
+            return false;
+        }
+
         return true;
     }
 

@@ -1,3 +1,4 @@
+@using PromptLab.Services
 @using System.Globalization
 @using PromptLab.Models
 @model PromptLab.Models.ViewModels.TournamentPlayViewModel
@@ -28,12 +29,30 @@
 @section Styles {
     <link rel="stylesheet" href="~/css/chat.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/comparison.css" asp-append-version="true" />
+    <style>
+        .tournament-modal-trophy {
+            width: 88px; height: 88px; margin: 0 auto; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center;
+            font-size: 2.75rem; color: #b8860b;
+            background: radial-gradient(circle at 30% 30%, #fff6d5, #f5c542);
+            box-shadow: 0 0 0 8px rgba(245, 197, 66, .18);
+        }
+    </style>
 }
 
 <div class="mx-auto" style="max-width: 1180px;">
     @if (TempData["Error"] is string errorMsg)
     {
         <div class="alert alert-danger">@errorMsg</div>
+    }
+
+    @if (Model.CompletedMatches.LastOrDefault() is { Vote.Note: string lastNote } lastMatch
+         && lastNote.StartsWith(TournamentService.WalkoverNotePrefix))
+    {
+        <div class="alert alert-info small">
+            <i class="bi bi-info-circle me-1"></i>
+            Maç #@lastMatch.RoundNumber hükmen sonuçlandı: modellerden biri yanıt veremedi ve yerine geçecek aday kalmadığı için elendi.
+        </div>
     }
 
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
@@ -116,15 +135,17 @@
                     {
                         <div class="text-muted small">İlk maç oynanıyor; kazanan tahta oturacak.</div>
                     }
-                    else if (activeBlindMatch)
-                    {
-                        <div class="fw-semibold">Kral (kimliği gizli)</div>
-                        <div class="small text-muted mt-1">Kör modda aktif maç bitene kadar adı gizlenir.</div>
-                    }
                     else
                     {
+                        @* Kralın adı önceki maçın sonucunda zaten açıklandı; körlüğü A/B slotlarının karıştırılması sağlar. *@
                         <div class="fw-semibold">@(Model.CurrentKing.ModelCatalog?.DisplayName ?? "Bilinmeyen model")</div>
                         <span class="badge text-bg-warning mt-2">Tahtta</span>
+                        @if (activeBlindMatch)
+                        {
+                            <div class="small text-muted mt-2">
+                                <i class="bi bi-eye-slash me-1"></i>Kör mod: bu maçta Model A mı Model B mi olduğu gizli.
+                            </div>
+                        }
                     }
                 </div>
             </div>
@@ -269,6 +290,7 @@
                         var winnerName = completed.Vote?.Choice == VoteChoice.A
                             ? compA?.ModelCatalog?.DisplayName
                             : compB?.ModelCatalog?.DisplayName;
+                        var isWalkover = completed.Vote?.Note?.StartsWith(TournamentService.WalkoverNotePrefix) == true;
 
                         <div class="list-group-item px-0 d-flex justify-content-between align-items-center flex-wrap gap-2 small">
                             <div>
@@ -278,7 +300,7 @@
                                 <span>@(compB?.ModelCatalog?.DisplayName ?? "Model B")</span>
                             </div>
                             <span class="badge text-bg-success">
-                                <i class="bi bi-check2 me-1"></i>Kazanan: @(winnerName ?? "-")
+                                <i class="bi bi-check2 me-1"></i>Kazanan: @(winnerName ?? "-")@(isWalkover ? " (hükmen)" : "")
                             </span>
                         </div>
                     }
@@ -301,6 +323,26 @@
                 retryForm.classList.toggle("d-none", !hasError);
             });
             observer.observe(stage, { childList: true, subtree: true });
+        })();
+
+        // Oy sonrası gelen sonuç popup'ını (maç sonucu ya da şampiyon) aç.
+        (function () {
+            const container = document.getElementById("vote-result-container");
+            if (!container || !window.bootstrap) return;
+
+            new MutationObserver(function () {
+                const modalEl = container.querySelector("#tournament-result-modal");
+                if (!modalEl) return;
+                // Modal, sayfanın kaydırılan alanının dışında (body altında) açılmalı.
+                document.body.querySelectorAll(":scope > #tournament-result-modal").forEach(function (old) { old.remove(); });
+                document.body.appendChild(modalEl);
+                const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+                modalEl.addEventListener("shown.bs.modal", function () {
+                    const primary = modalEl.querySelector("[autofocus], .btn-warning");
+                    if (primary) primary.focus();
+                }, { once: true });
+                modal.show();
+            }).observe(container, { childList: true });
         })();
     </script>
 }

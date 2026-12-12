@@ -251,6 +251,8 @@ public class ComparisonService
         var comparison = result.Comparison!;
         var triedModelIds = new HashSet<int>();
         var replacements = 0;
+        // Rastgele karşılaştırmalarda ve turnuva maçlarında hata veren model yedek bir modelle değiştirilir.
+        var canReplaceModel = comparison.UseRandomModels || comparison.TournamentId is not null;
 
         while (true)
         {
@@ -282,7 +284,7 @@ public class ComparisonService
                         streamEvent = stream.Current;
                     }
                     catch (OpenRouterException ex) when (
-                        comparison.UseRandomModels
+                        canReplaceModel
                         && !receivedContent
                         && replacements < MaxModelReplacements
                         && IsModelUnavailable(ex))
@@ -313,7 +315,7 @@ public class ComparisonService
                 yield break;
             }
 
-            var replacement = await PickReplacementModelAsync(result, triedModelIds, ct);
+            var replacement = await AssignReplacementModelAsync(result, comparison, triedModelIds, ct);
             if (replacement is null)
             {
                 // Denenecek başka model kalmadı: asıl hatayı olduğu gibi kaydedilmek üzere ilet.
@@ -321,26 +323,103 @@ public class ComparisonService
             }
 
             replacements++;
-            result.ModelId = replacement.Id;
-            result.ModelCatalog = replacement;
-            await _db.SaveChangesAsync(CancellationToken.None);
 
             yield return new ComparisonStreamModelReplaced(result, replaceableError.Message);
         }
     }
 
-    /// <summary>Modelin kendisinden kaynaklanan, başka bir modelle denenince düzelebilecek hatalar.</summary>
-    private static bool IsModelUnavailable(OpenRouterException ex) => (int?)ex.StatusCode switch
+    /// <summary>
+    /// Modelin kendisinden kaynaklanan, başka bir modelle denenince düzelebilecek hatalar.
+    /// 400: Parametreler formda doğrulandığı için içerik gelmeden alınan 400 modele özgüdür
+    /// (ör. yalnızca tool çağrısı yapabilen modeller "non-empty 'tools' array" ister).
+    /// </summary>
+    public static bool IsModelUnavailable(OpenRouterException ex) => (int?)ex.StatusCode switch
     {
-        404 or 408 or 429 or 502 or 503 => true,
+        400 or 404 or 408 or 429 or 502 or 503 => true,
         _ => false
     };
 
     /// <summary>
-    /// Slot için daha önce denenmemiş ve diğer slotta kullanılmayan rastgele bir aktif ücretsiz model seçer.
+    /// Slota yedek bir model atar ve kaydeder; atanacak model kalmadıysa null döner.
+    /// Elle seçilmiş turnuvada dışarıdan model gelmez: hata veren aday elenir, yerine kullanıcının sıradaki adayı geçer.
+    /// Rastgele karşılaştırma ve rastgele turnuvada yedek, aktif ücretsiz modeller arasından seçilir;
+    /// turnuvada yedek, düşen modelin aday kaydını (sıra ve kral durumu dahil) devralır.
     /// </summary>
-    private async Task<ModelCatalog?> PickReplacementModelAsync(
+    private async Task<ModelCatalog?> AssignReplacementModelAsync(
         ComparisonResult result,
+        Comparison comparison,
+        HashSet<int> triedModelIds,
+        CancellationToken ct)
+    {
+        if (comparison.TournamentId is int tournamentId)
+        {
+            var isRandomTournament = await _db.Tournaments
+                .Where(t => t.Id == tournamentId)
+                .Select(t => t.UseRandomModels)
+                .FirstAsync(ct);
+
+            if (!isRandomTournament)
+            {
+                return await AssignNextCandidateAsync(result, comparison, tournamentId, triedModelIds, ct);
+            }
+        }
+
+        var failedModelId = result.ModelId;
+        var failedModel = result.ModelCatalog;
+
+        for (var attempt = 0; attempt < MaxModelReplacements; attempt++)
+        {
+            var replacement = await PickFreeReplacementModelAsync(result, comparison, triedModelIds, ct);
+            if (replacement is null)
+            {
+                return null;
+            }
+
+            TournamentCandidate? candidate = null;
+            if (comparison.TournamentId is int tid)
+            {
+                candidate = await _db.TournamentCandidates
+                    .FirstOrDefaultAsync(c => c.TournamentId == tid && c.ModelId == failedModelId, ct);
+                if (candidate is not null)
+                {
+                    candidate.ModelId = replacement.Id;
+                }
+            }
+
+            result.ModelId = replacement.Id;
+            result.ModelCatalog = replacement;
+
+            try
+            {
+                await _db.SaveChangesAsync(CancellationToken.None);
+                return replacement;
+            }
+            catch (DbUpdateException)
+            {
+                // A ve B slotları aynı yedeği aynı anda seçti (benzersiz index): geri al, başka model dene.
+                triedModelIds.Add(replacement.Id);
+                result.ModelId = failedModelId;
+                result.ModelCatalog = failedModel;
+                _db.Entry(result).State = EntityState.Unchanged;
+                if (candidate is not null)
+                {
+                    candidate.ModelId = failedModelId;
+                    _db.Entry(candidate).State = EntityState.Unchanged;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Elle seçilmiş turnuvada hata veren adayı eler ve slota, bu maçta oynamayan sıradaki bekleyen adayı koyar.
+    /// Bekleyen aday kalmadıysa null döner (maç hükmen sonuçlandırılır).
+    /// </summary>
+    private async Task<ModelCatalog?> AssignNextCandidateAsync(
+        ComparisonResult result,
+        Comparison comparison,
+        int tournamentId,
         HashSet<int> triedModelIds,
         CancellationToken ct)
     {
@@ -350,10 +429,64 @@ public class ComparisonService
             .Select(r => r.ModelId)
             .ToListAsync(ct);
 
+        var candidates = await _db.TournamentCandidates
+            .Include(c => c.ModelCatalog)
+            .Where(c => c.TournamentId == tournamentId)
+            .OrderBy(c => c.SeedOrder)
+            .ToListAsync(ct);
+
+        var next = candidates.FirstOrDefault(c =>
+            c.Status == TournamentCandidateStatus.Waiting
+            && c.ModelCatalog is { IsActive: true }
+            && !triedModelIds.Contains(c.ModelId)
+            && !otherSlotModelIds.Contains(c.ModelId));
+
+        if (next is null)
+        {
+            return null;
+        }
+
+        var failed = candidates.FirstOrDefault(c => c.ModelId == result.ModelId);
+        if (failed is not null)
+        {
+            failed.Status = TournamentCandidateStatus.Eliminated;
+            failed.EliminatedRound = comparison.RoundNumber;
+        }
+
+        result.ModelId = next.ModelId;
+        result.ModelCatalog = next.ModelCatalog;
+        await _db.SaveChangesAsync(CancellationToken.None);
+        return next.ModelCatalog;
+    }
+
+    /// <summary>
+    /// Slot için daha önce denenmemiş, diğer slotta ve (turnuvadaysa) turnuvada olmayan rastgele bir aktif ücretsiz model seçer.
+    /// </summary>
+    private async Task<ModelCatalog?> PickFreeReplacementModelAsync(
+        ComparisonResult result,
+        Comparison comparison,
+        HashSet<int> triedModelIds,
+        CancellationToken ct)
+    {
+        var excludedIds = await _db.ComparisonResults
+            .AsNoTracking()
+            .Where(r => r.ComparisonId == result.ComparisonId && r.Slot != result.Slot)
+            .Select(r => r.ModelId)
+            .ToListAsync(ct);
+
+        if (comparison.TournamentId is int tournamentId)
+        {
+            excludedIds.AddRange(await _db.TournamentCandidates
+                .AsNoTracking()
+                .Where(c => c.TournamentId == tournamentId)
+                .Select(c => c.ModelId)
+                .ToListAsync(ct));
+        }
+
         var candidates = await _db.ModelCatalogs
             .Where(m => m.IsActive && m.IsFree
                         && !triedModelIds.Contains(m.Id)
-                        && !otherSlotModelIds.Contains(m.Id))
+                        && !excludedIds.Contains(m.Id))
             .ToListAsync(ct);
 
         return candidates.Count == 0 ? null : candidates[Random.Shared.Next(candidates.Count)];
