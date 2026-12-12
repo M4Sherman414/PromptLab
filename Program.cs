@@ -49,6 +49,7 @@ builder.Services.AddScoped<ApiKeyService>();
 builder.Services.AddScoped<ChatService>();
 builder.Services.AddScoped<ComparisonService>();
 builder.Services.AddScoped<EloService>();
+builder.Services.AddScoped<TournamentService>();
 
 var app = builder.Build();
 
