@@ -1,0 +1,255 @@
+@using System.Globalization
+@using PromptLab.Models.ViewModels
+@model TournamentCreateViewModel
+@{
+    ViewData["Title"] = "Yeni turnuva";
+    var freeModelCount = Model.ActiveModels.Count(m => m.IsFree);
+    var selectedIds = Model.SelectedModelIds.ToHashSet();
+    var modelGroups = Model.ActiveModels
+        .GroupBy(m => m.IsFree)
+        .OrderByDescending(g => g.Key)
+        .ToList();
+}
+
+@section Styles {
+    <style>
+        .candidate-list { max-height: 360px; overflow-y: auto; }
+        .candidate-item { cursor: pointer; }
+        .candidate-item .seed-badge { min-width: 2rem; }
+        .request-estimate { font-variant-numeric: tabular-nums; }
+    </style>
+}
+
+<div class="mx-auto" style="max-width: 860px;">
+    @if (TempData["Error"] is string errorMsg)
+    {
+        <div class="alert alert-danger">@errorMsg</div>
+    }
+
+    <div class="mb-4">
+        <h1 class="h4 mb-1"><i class="bi bi-trophy me-2 text-warning"></i>Yeni Kralın Tepesi turnuvası</h1>
+        <p class="text-muted mb-0">
+            İlk iki aday karşılaşır, kazanan tahta oturur ve sıradaki adaylar tek tek ona meydan okur.
+            Son maçın kazananı şampiyon olur.
+        </p>
+    </div>
+
+    <form asp-action="Create" method="post" id="tournament-form" novalidate>
+        <div asp-validation-summary="ModelOnly" class="alert alert-danger" role="alert"></div>
+
+        <!-- Adaylar -->
+        <div class="card mb-3">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                    <h2 class="h6 mb-0">Adaylar</h2>
+                    <div class="btn-group btn-group-sm" role="group" aria-label="Aday seçimi">
+                        <input type="radio" class="btn-check" name="UseRandomModels" id="mode-manual" value="false"
+                               @(Model.UseRandomModels ? "" : "checked") />
+                        <label class="btn btn-outline-primary" for="mode-manual"><i class="bi bi-list-check me-1"></i>Elle seç</label>
+                        <input type="radio" class="btn-check" name="UseRandomModels" id="mode-random" value="true"
+                               @(Model.UseRandomModels ? "checked" : "") />
+                        <label class="btn btn-outline-primary" for="mode-random"><i class="bi bi-shuffle me-1"></i>Rastgele</label>
+                    </div>
+                </div>
+
+                <div id="manual-section" class="@(Model.UseRandomModels ? "d-none" : "")">
+                    <input type="search" class="form-control form-control-sm mb-2" id="candidate-search"
+                           placeholder="Model ara…" aria-label="Model ara" />
+                    <div class="list-group candidate-list" id="candidate-list">
+                        @foreach (var group in modelGroups)
+                        {
+                            <div class="list-group-item bg-light small fw-semibold text-muted py-1">
+                                @(group.Key ? "Ücretsiz modeller" : "Ücretli modeller")
+                            </div>
+                            foreach (var m in group)
+                            {
+                                <label class="list-group-item d-flex align-items-center gap-2 candidate-item"
+                                       data-name="@m.DisplayName.ToLowerInvariant() @m.OpenRouterModelId.ToLowerInvariant()">
+                                    <input class="form-check-input m-0 candidate-check" type="checkbox"
+                                           value="@m.Id" data-model-name="@m.DisplayName"
+                                           @(selectedIds.Contains(m.Id) ? "checked" : "") />
+                                    <span class="flex-grow-1">
+                                        @m.DisplayName
+                                        <span class="d-block small text-muted">@m.OpenRouterModelId</span>
+                                    </span>
+                                    @if (!m.IsFree)
+                                    {
+                                        <span class="small text-muted text-nowrap">
+                                            $@m.InputPricePerMillion.ToString("0.##", CultureInfo.InvariantCulture) /
+                                            $@m.OutputPricePerMillion.ToString("0.##", CultureInfo.InvariantCulture) per 1M
+                                        </span>
+                                    }
+                                    <span class="badge text-bg-primary seed-badge d-none"></span>
+                                </label>
+                            }
+                        }
+                    </div>
+                    <div class="form-text">
+                        2–16 model seç. Seçim sırası meydan okuma sırasıdır: ilk iki seçtiğin model açılış maçını yapar.
+                    </div>
+                    <span asp-validation-for="SelectedModelIds" class="text-danger small"></span>
+                    @* Seçim sırası JS ile bu gizli alanlara yazılır. *@
+                    <div id="selected-inputs">
+                        @foreach (var id in Model.SelectedModelIds)
+                        {
+                            <input type="hidden" name="SelectedModelIds" value="@id" />
+                        }
+                    </div>
+                </div>
+
+                <div id="random-section" class="@(Model.UseRandomModels ? "" : "d-none")">
+                    <label asp-for="RandomCount" class="form-label"></label>
+                    <input asp-for="RandomCount" type="number" min="2" max="@Math.Min(16, Math.Max(2, freeModelCount))"
+                           class="form-control" style="max-width: 140px;" />
+                    <div class="form-text">
+                        Adaylar aktif ücretsiz modeller arasından rastgele seçilir (şu an @freeModelCount model).
+                    </div>
+                    <span asp-validation-for="RandomCount" class="text-danger small"></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Prompt -->
+        <div class="card mb-3">
+            <div class="card-body">
+                <div class="mb-3">
+                    <label asp-for="UserPrompt" class="form-label"></label>
+                    <textarea asp-for="UserPrompt" class="form-control" rows="5"
+                              placeholder="Bütün adaylara aynı görev verilir…"></textarea>
+                    <span asp-validation-for="UserPrompt" class="text-danger small"></span>
+                </div>
+
+                <details @(string.IsNullOrEmpty(Model.SystemPrompt) && Model.Temperature is null && Model.MaxTokens is null ? "" : "open")>
+                    <summary class="small text-muted mb-2">Gelişmiş ayarlar</summary>
+                    <div class="mb-3">
+                        <label asp-for="SystemPrompt" class="form-label"></label>
+                        <textarea asp-for="SystemPrompt" class="form-control" rows="2"></textarea>
+                        <span asp-validation-for="SystemPrompt" class="text-danger small"></span>
+                    </div>
+                    <div class="row g-3">
+                        <div class="col-sm-6">
+                            <label asp-for="Temperature" class="form-label"></label>
+                            <input asp-for="Temperature" type="number" step="0.1" min="0" max="2" class="form-control"
+                                   value="@Model.Temperature?.ToString(CultureInfo.InvariantCulture)" />
+                            <span asp-validation-for="Temperature" class="text-danger small"></span>
+                        </div>
+                        <div class="col-sm-6">
+                            <label asp-for="MaxTokens" class="form-label"></label>
+                            <input asp-for="MaxTokens" type="number" min="1" max="128000" class="form-control" />
+                            <span asp-validation-for="MaxTokens" class="text-danger small"></span>
+                        </div>
+                    </div>
+                </details>
+            </div>
+        </div>
+
+        <!-- Kör mod + özet -->
+        <div class="card mb-3">
+            <div class="card-body d-flex justify-content-between align-items-center flex-wrap gap-3">
+                <div class="form-check form-switch mb-0">
+                    <input class="form-check-input" type="checkbox" role="switch" id="IsBlind" name="IsBlind" value="true"
+                           @(Model.IsBlind ? "checked" : "") />
+                    @* Gizli alan checkbox'tan SONRA gelmeli: işaretliyken "true,false" gider ve bağlayıcı ilk değeri alır. *@
+                    <input type="hidden" name="IsBlind" value="false" />
+                    <label class="form-check-label" for="IsBlind">
+                        <i class="bi bi-eye-slash me-1"></i>Kör mod
+                        <span class="d-block small text-muted">Model adları oy verilene kadar gizlenir; oylar Elo puanına yansır.</span>
+                    </label>
+                </div>
+                <div class="text-end request-estimate">
+                    <div class="small text-muted">Tahmini istek sayısı</div>
+                    <div class="fs-5 fw-semibold">
+                        <span id="estimate-candidates">@Model.CandidateCount</span> aday ·
+                        <span id="estimate-matches">@Math.Max(0, Model.CandidateCount - 1)</span> maç ·
+                        <span id="estimate-requests">@TournamentCreateViewModel.EstimateRequests(Model.CandidateCount)</span> istek
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="d-flex justify-content-end">
+            <button type="submit" class="btn btn-primary px-4" id="submit-btn">
+                <i class="bi bi-play-fill me-1"></i>Turnuvayı başlat
+            </button>
+        </div>
+    </form>
+</div>
+
+@section Scripts {
+    <script>
+        (() => {
+            const MAX = @TournamentCreateViewModel.MaxCandidates;
+            const form = document.getElementById('tournament-form');
+            const manual = document.getElementById('manual-section');
+            const random = document.getElementById('random-section');
+            const randomCount = document.getElementById('RandomCount');
+            const hiddenBox = document.getElementById('selected-inputs');
+            const checks = Array.from(document.querySelectorAll('.candidate-check'));
+            const submitBtn = document.getElementById('submit-btn');
+
+            // Seçim sırası (meydan okuma sırası) sunucudan gelen değerlerle başlar.
+            let order = Array.from(hiddenBox.querySelectorAll('input')).map(i => i.value);
+
+            const isRandom = () => document.getElementById('mode-random').checked;
+
+            function render() {
+                hiddenBox.innerHTML = '';
+                order.forEach(id => {
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = 'SelectedModelIds';
+                    input.value = id;
+                    hiddenBox.appendChild(input);
+                });
+
+                checks.forEach(c => {
+                    const badge = c.closest('label').querySelector('.seed-badge');
+                    const idx = order.indexOf(c.value);
+                    c.checked = idx >= 0;
+                    badge.textContent = idx >= 0 ? `#${idx + 1}` : '';
+                    badge.classList.toggle('d-none', idx < 0);
+                    c.disabled = idx < 0 && order.length >= MAX;
+                });
+
+                const n = isRandom() ? (parseInt(randomCount.value, 10) || 0) : order.length;
+                const matches = Math.max(0, n - 1);
+                document.getElementById('estimate-candidates').textContent = n;
+                document.getElementById('estimate-matches').textContent = matches;
+                document.getElementById('estimate-requests').textContent = matches * 2;
+            }
+
+            checks.forEach(c => c.addEventListener('change', () => {
+                if (c.checked) {
+                    if (!order.includes(c.value)) order.push(c.value);
+                } else {
+                    order = order.filter(id => id !== c.value);
+                }
+                render();
+            }));
+
+            document.querySelectorAll('input[name="UseRandomModels"]').forEach(r => r.addEventListener('change', () => {
+                manual.classList.toggle('d-none', isRandom());
+                random.classList.toggle('d-none', !isRandom());
+                render();
+            }));
+
+            randomCount.addEventListener('input', render);
+
+            document.getElementById('candidate-search').addEventListener('input', e => {
+                const q = e.target.value.trim().toLowerCase();
+                document.querySelectorAll('.candidate-item').forEach(item => {
+                    item.classList.toggle('d-none', q !== '' && !item.dataset.name.includes(q));
+                });
+            });
+
+            form.addEventListener('submit', () => {
+                // Rastgele modda elle seçilenler gönderilmez.
+                if (isRandom()) hiddenBox.innerHTML = '';
+                submitBtn.disabled = true;
+                submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Başlatılıyor…';
+            });
+
+            render();
+        })();
+    </script>
+}

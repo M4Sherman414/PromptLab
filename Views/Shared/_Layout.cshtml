@@ -151,6 +151,20 @@
                 @if (SignInManager.IsSignedIn(User))
                 {
                     <li class="nav-item mb-1">
+                        <a asp-controller="Tournament" asp-action="Create"
+                           class="nav-link @(currentController == "Tournament" ? "active" : "")">
+                            <i class="bi bi-trophy fs-5"></i>
+                            <span>Turnuva</span>
+                        </a>
+                    </li>
+                    <li class="nav-item mb-1">
+                        <a asp-controller="Leaderboard" asp-action="Index"
+                           class="nav-link @(currentController == "Leaderboard" ? "active" : "")">
+                            <i class="bi bi-bar-chart-line fs-5"></i>
+                            <span>Sıralama</span>
+                        </a>
+                    </li>
+                    <li class="nav-item mb-1">
                         <a class="nav-link" asp-controller="ApiKey" asp-action="Index">
                             <i class="bi bi-key fs-5"></i>
                             <span>API anahtarım</span>

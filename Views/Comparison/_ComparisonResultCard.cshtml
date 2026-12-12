@@ -17,7 +17,8 @@
     var modelName = hideModelIdentity ? null : (Model.ModelCatalog?.DisplayName ?? "Bilinmeyen model");
 }
 
-<div class="comparison-card shadow-sm" data-slot="@Model.Slot" @(isPending ? "data-pending=\"true\"" : "")>
+@* Attribute'u string olarak basmak tırnakları &quot; diye encode ediyordu; JS '[data-pending="true"]' arar. *@
+<div class="comparison-card shadow-sm" data-slot="@Model.Slot" data-pending="@(isPending ? "true" : "false")">
     <div class="comparison-card-header">
         <div class="d-flex align-items-center gap-2 text-truncate flex-wrap">
             <span class="badge @badgeClass">@slotLabel</span>
@@ -41,7 +42,7 @@
         }
     </div>
 
-    <div class="comparison-card-body @(isPending ? "d-flex align-items-center" : "")">
+    <div class="comparison-card-body @(isPending ? "d-flex align-items-start" : "")">
         @if (isPending)
         {
             <div class="chat-typing">

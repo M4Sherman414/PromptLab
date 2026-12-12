@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.AspNetCore.Mvc.ViewEngines;
 using Microsoft.AspNetCore.Mvc.ViewFeatures;
 using Microsoft.EntityFrameworkCore;
+using PromptLab.Filters;
 using PromptLab.Models;
 using PromptLab.Models.ViewModels;
 using PromptLab.Services;
@@ -38,6 +39,65 @@ public class TournamentController : Controller
     }
 
     private string CurrentUserId => _userManager.GetUserId(User)!;
+
+    [HttpGet]
+    [RequireApiKey]
+    public async Task<IActionResult> Create(CancellationToken ct)
+    {
+        var vm = new TournamentCreateViewModel();
+        await FillCreateViewModelAsync(vm, ct);
+        return View(vm);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    [RequireApiKey]
+    public async Task<IActionResult> Create(TournamentCreateViewModel vm, CancellationToken ct)
+    {
+        // Rastgele modda elle seçim, elle seçimde aday sayısı alanı kullanılmaz.
+        if (vm.UseRandomModels)
+        {
+            ModelState.Remove(nameof(vm.SelectedModelIds));
+        }
+        else
+        {
+            ModelState.Remove(nameof(vm.RandomCount));
+        }
+
+        if (!ModelState.IsValid)
+        {
+            await FillCreateViewModelAsync(vm, ct);
+            return View(vm);
+        }
+
+        try
+        {
+            var request = new TournamentCreateRequest(
+                vm.SelectedModelIds,
+                vm.UseRandomModels,
+                vm.RandomCount,
+                vm.UserPrompt,
+                vm.SystemPrompt,
+                vm.Temperature,
+                vm.MaxTokens,
+                vm.IsBlind);
+
+            var tournament = await _tournament.CreateTournamentAsync(CurrentUserId, request, ct);
+            return RedirectToAction(nameof(Play), new { id = tournament.Id });
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            ModelState.AddModelError(string.Empty, ex.Message);
+            await FillCreateViewModelAsync(vm, ct);
+            return View(vm);
+        }
+    }
+
+    private async Task FillCreateViewModelAsync(TournamentCreateViewModel vm, CancellationToken ct)
+    {
+        vm.ActiveModels = await _comparison.GetActiveModelsAsync(ct);
+        vm.KeyStatus = (await _apiKeys.CheckStoredKeyAsync(CurrentUserId, ct)).Status;
+    }
 
     [HttpGet]
     public async Task<IActionResult> Play(int id, CancellationToken ct)
@@ -153,6 +213,7 @@ public class TournamentController : Controller
 
         ViewData["TournamentId"] = outcome.UpdatedComparison.TournamentId;
         ViewData["IsTournamentCompleted"] = outcome.IsTournamentCompleted;
+        ViewData["CandidateCount"] = outcome.UpdatedComparison.Tournament?.Candidates.Count ?? 0;
         var html = await RenderPartialToStringAsync("_TournamentVoteResult", updated);
 
         return Json(new { html, cards });

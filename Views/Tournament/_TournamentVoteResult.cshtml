@@ -3,13 +3,25 @@
 @{
     var tournamentId = ViewData["TournamentId"] as int? ?? Model.TournamentId ?? 0;
     var isCompleted = ViewData["IsTournamentCompleted"] as bool? ?? false;
+    var candidateCount = ViewData["CandidateCount"] as int? ?? 0;
+    var totalMatches = Math.Max(0, candidateCount - 1);
+    var round = Model.RoundNumber ?? 0;
+
+    var resultA = Model.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.A);
+    var resultB = Model.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.B);
+    var winnerResult = Model.Vote?.Choice == VoteChoice.B ? resultB : resultA;
+    var loserResult = Model.Vote?.Choice == VoteChoice.B ? resultA : resultB;
+    var winnerName = winnerResult?.ModelCatalog?.DisplayName ?? "Bilinmeyen model";
+    var loserName = loserResult?.ModelCatalog?.DisplayName ?? "Bilinmeyen model";
+    var winnerSlot = winnerResult?.Slot.ToString() ?? "";
+    var playUrl = Url.Action("Play", "Tournament", new { id = tournamentId });
 }
 
 <partial name="~/Views/Comparison/_VoteResult.cshtml" model="Model" />
 
+@* Popup kapatılırsa kullanıcı buradan devam eder. *@
 <div class="mt-3 d-flex justify-content-end">
-    <a asp-controller="Tournament" asp-action="Play" asp-route-id="@tournamentId"
-       class="btn @(isCompleted ? "btn-success" : "btn-primary")">
+    <a href="@playUrl" class="btn @(isCompleted ? "btn-success" : "btn-primary")">
         @if (isCompleted)
         {
             <i class="bi bi-trophy-fill me-1"></i><span>Şampiyonu Gör</span>
@@ -19,4 +31,75 @@
             <span>Sıradaki Maça Geç</span><i class="bi bi-arrow-right ms-1"></i>
         }
     </a>
+</div>
+
+@* Play sayfasındaki script bu modalı vote-result-container'a eklenince otomatik açar. *@
+<div class="modal fade" id="tournament-result-modal" tabindex="-1" aria-labelledby="tournament-result-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg">
+            @if (isCompleted)
+            {
+                <div class="modal-body text-center p-4 p-md-5">
+                    <div class="tournament-modal-trophy mb-3"><i class="bi bi-trophy-fill"></i></div>
+                    <div class="text-uppercase small fw-semibold text-warning-emphasis mb-1">Turnuva Şampiyonu</div>
+                    <h2 class="h3 mb-2" id="tournament-result-title">@winnerName</h2>
+                    <p class="text-muted mb-4">
+                        @candidateCount aday arasından @totalMatches maç sonunda tahtta kaldı.
+                        <br />Son maçta <strong>@loserName</strong> modelini yendi.
+                    </p>
+                    <div class="d-grid gap-2">
+                        <a href="@playUrl" class="btn btn-warning fw-semibold">
+                            <i class="bi bi-award-fill me-1"></i>Turnuva özetini gör
+                        </a>
+                        <div class="d-flex gap-2">
+                            <a asp-controller="Leaderboard" asp-action="Index" class="btn btn-outline-secondary flex-fill">
+                                <i class="bi bi-bar-chart-line me-1"></i>Sıralama
+                            </a>
+                            <a asp-controller="Tournament" asp-action="Create" class="btn btn-outline-secondary flex-fill">
+                                <i class="bi bi-plus-lg me-1"></i>Yeni turnuva
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            }
+            else
+            {
+                <div class="modal-header border-0 pb-0">
+                    <h2 class="modal-title h5" id="tournament-result-title">
+                        Maç #@round sonucu
+                        @if (totalMatches > 0)
+                        {
+                            <span class="badge text-bg-light border fw-normal ms-1">@round / @totalMatches</span>
+                        }
+                    </h2>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Kapat"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="d-flex align-items-center gap-3 p-3 rounded-3 bg-success-subtle mb-2">
+                        <i class="bi bi-star-fill text-warning fs-4"></i>
+                        <div style="min-width: 0;">
+                            <div class="small text-success-emphasis fw-semibold">Kazanan · Model @winnerSlot · tahtta</div>
+                            <div class="fw-semibold text-truncate">@winnerName</div>
+                        </div>
+                    </div>
+                    <div class="d-flex align-items-center gap-3 p-3 rounded-3 bg-body-tertiary">
+                        <i class="bi bi-x-circle text-danger fs-4"></i>
+                        <div style="min-width: 0;">
+                            <div class="small text-muted fw-semibold">Elendi</div>
+                            <div class="text-truncate">@loserName</div>
+                        </div>
+                    </div>
+                    <p class="small text-muted mt-3 mb-0">
+                        Sıradaki aday tahttaki modele meydan okuyacak.
+                    </p>
+                </div>
+                <div class="modal-footer border-0 pt-0">
+                    <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cevaplara bak</button>
+                    <a href="@playUrl" class="btn btn-primary" autofocus>
+                        Sıradaki maça geç<i class="bi bi-arrow-right ms-1"></i>
+                    </a>
+                </div>
+            }
+        </div>
+    </div>
 </div>
