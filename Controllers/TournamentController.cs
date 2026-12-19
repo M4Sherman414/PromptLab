@@ -41,6 +41,40 @@ public class TournamentController : Controller
     private string CurrentUserId => _userManager.GetUserId(User)!;
 
     [HttpGet]
+    public async Task<IActionResult> Index(CancellationToken ct)
+    {
+        var tournaments = await _tournament.GetUserTournamentsAsync(CurrentUserId, ct);
+        return View(tournaments);
+    }
+
+    [HttpPost]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> Delete(int id, CancellationToken ct)
+    {
+        var deleted = await _tournament.DeleteTournamentAsync(id, CurrentUserId, ct);
+        var isAjax = RequireApiKeyFilter.IsAjax(Request);
+
+        if (!deleted)
+        {
+            if (isAjax)
+            {
+                return NotFound(new { error = "Turnuva bulunamadı." });
+            }
+
+            TempData["Error"] = "Turnuva bulunamadı.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        if (isAjax)
+        {
+            return Ok(new { deleted = true });
+        }
+
+        TempData["Message"] = "Turnuva silindi.";
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpGet]
     [RequireApiKey]
     public async Task<IActionResult> Create(CancellationToken ct)
     {
