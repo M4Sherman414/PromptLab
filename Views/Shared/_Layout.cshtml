@@ -151,7 +151,7 @@
                 @if (SignInManager.IsSignedIn(User))
                 {
                     <li class="nav-item mb-1">
-                        <a asp-controller="Tournament" asp-action="Create"
+                        <a asp-controller="Tournament" asp-action="Index"
                            class="nav-link @(currentController == "Tournament" ? "active" : "")">
                             <i class="bi bi-trophy fs-5"></i>
                             <span>Turnuva</span>

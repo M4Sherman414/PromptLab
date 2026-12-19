@@ -32,6 +32,9 @@
             İlk iki aday karşılaşır, kazanan tahta oturur ve sıradaki adaylar tek tek ona meydan okur.
             Son maçın kazananı şampiyon olur.
         </p>
+        <a asp-action="Index" class="btn btn-outline-secondary btn-sm">
+            <i class="bi bi-list-ul me-1"></i>Turnuvalarım
+        </a>
     </div>
 
     <form asp-action="Create" method="post" id="tournament-form" novalidate>
@@ -215,7 +218,7 @@
                 const matches = Math.max(0, n - 1);
                 document.getElementById('estimate-candidates').textContent = n;
                 document.getElementById('estimate-matches').textContent = matches;
-                document.getElementById('estimate-requests').textContent = matches * 2;
+                document.getElementById('estimate-requests').textContent = n >= 2 ? n : 0;
             }
 
             checks.forEach(c => c.addEventListener('change', () => {

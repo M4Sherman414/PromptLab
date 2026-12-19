@@ -12,9 +12,10 @@
 
     var resultA = match?.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.A);
     var resultB = match?.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.B);
-    var hasAnyPending = match is null || resultA is null || resultB is null
-        || (resultA.Output is null && string.IsNullOrWhiteSpace(resultA.Error))
-        || (resultB.Output is null && string.IsNullOrWhiteSpace(resultB.Error));
+    var isPendingA = resultA is not null && resultA.Output is null && string.IsNullOrWhiteSpace(resultA.Error);
+    var isPendingB = resultB is not null && resultB.Output is null && string.IsNullOrWhiteSpace(resultB.Error);
+    var hasAnyPending = match is null || resultA is null || resultB is null || isPendingA || isPendingB;
+    var hideUntilBothReady = activeBlindMatch && (isPendingA != isPendingB);
     var hasAnyError = resultA is not null && resultB is not null
         && (!string.IsNullOrWhiteSpace(resultA.Error) || !string.IsNullOrWhiteSpace(resultB.Error));
     var canVoteNow = match is not null && match.Vote is null && !hasAnyPending && !hasAnyError;
@@ -84,6 +85,9 @@
         </div>
 
         <div class="d-flex gap-2">
+            <a asp-controller="Tournament" asp-action="Index" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-list-ul me-1"></i>Turnuvalarım
+            </a>
             <a asp-controller="Home" asp-action="Index" class="btn btn-outline-secondary btn-sm">
                 <i class="bi bi-house me-1"></i>Ana sayfa
             </a>
@@ -137,13 +141,17 @@
                     }
                     else
                     {
-                        @* Kralın adı önceki maçın sonucunda zaten açıklandı; körlüğü A/B slotlarının karıştırılması sağlar. *@
-                        <div class="fw-semibold">@(Model.CurrentKing.ModelCatalog?.DisplayName ?? "Bilinmeyen model")</div>
+                        var hideKingName = tournament.IsBlind && !Model.IsCompleted;
+                        <div class="fw-semibold">
+                            @(hideKingName
+                                ? "Gizli Kral"
+                                : (Model.CurrentKing.ModelCatalog?.DisplayName ?? "Bilinmeyen model"))
+                        </div>
                         <span class="badge text-bg-warning mt-2">Tahtta</span>
-                        @if (activeBlindMatch)
+                        @if (hideKingName)
                         {
                             <div class="small text-muted mt-2">
-                                <i class="bi bi-eye-slash me-1"></i>Kör mod: bu maçta Model A mı Model B mi olduğu gizli.
+                                <i class="bi bi-eye-slash me-1"></i>Kör mod: kralın adı elenene ya da şampiyon olana kadar gizli kalır.
                             </div>
                         }
                     }
@@ -216,7 +224,20 @@
                  data-comparison-id="@match.Id"
                  data-slot-url="@Url.Action("StreamSlot", "Comparison")">
                 @Html.AntiForgeryToken()
-                <div class="row g-3">
+                @if (hideUntilBothReady)
+                {
+                    <div id="blind-sync-banner" class="card shadow-sm mb-3">
+                        <div class="card-body text-center py-5">
+                            <div class="spinner-border text-primary mb-3" role="status" aria-hidden="true"></div>
+                            <div class="fw-semibold">Yeni rakip yanıt üretiyor…</div>
+                            <div class="small text-muted mt-1">
+                                Kör mod aktif: Kralın hangi tarafta olduğu belli olmasın diye iki yanıt aynı anda açılacak.
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                <div id="tournament-cards-row" class="row g-3 @(hideUntilBothReady ? "d-none" : "")">
                     @if (resultA is not null)
                     {
                         <div class="col-md-6" id="slot-container-A">
@@ -287,17 +308,23 @@
                     {
                         var compA = completed.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.A);
                         var compB = completed.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.B);
-                        var winnerName = completed.Vote?.Choice == VoteChoice.A
-                            ? compA?.ModelCatalog?.DisplayName
-                            : compB?.ModelCatalog?.DisplayName;
+                        var hiddenKingId = tournament.IsBlind && !Model.IsCompleted ? Model.CurrentKing?.ModelId : null;
+                        string DisplayMatchModel(ComparisonResult? r, string fallback) =>
+                            r is not null && hiddenKingId.HasValue && r.ModelId == hiddenKingId.Value
+                                ? "Gizli Kral"
+                                : (r?.ModelCatalog?.DisplayName ?? fallback);
+
+                        var nameA = DisplayMatchModel(compA, "Model A");
+                        var nameB = DisplayMatchModel(compB, "Model B");
+                        var winnerName = completed.Vote?.Choice == VoteChoice.A ? nameA : nameB;
                         var isWalkover = completed.Vote?.Note?.StartsWith(TournamentService.WalkoverNotePrefix) == true;
 
                         <div class="list-group-item px-0 d-flex justify-content-between align-items-center flex-wrap gap-2 small">
                             <div>
                                 <span class="badge text-bg-light border me-2">Maç #@completed.RoundNumber</span>
-                                <span>@(compA?.ModelCatalog?.DisplayName ?? "Model A")</span>
+                                <span>@nameA</span>
                                 <span class="text-muted mx-1">vs</span>
-                                <span>@(compB?.ModelCatalog?.DisplayName ?? "Model B")</span>
+                                <span>@nameB</span>
                             </div>
                             <span class="badge text-bg-success">
                                 <i class="bi bi-check2 me-1"></i>Kazanan: @(winnerName ?? "-")@(isWalkover ? " (hükmen)" : "")
@@ -321,6 +348,13 @@
             const observer = new MutationObserver(function () {
                 const hasError = stage.querySelector(".alert-danger:not(#vote-error)");
                 retryForm.classList.toggle("d-none", !hasError);
+
+                const cardsRow = document.getElementById("tournament-cards-row");
+                const syncBanner = document.getElementById("blind-sync-banner");
+                if (cardsRow && syncBanner && !stage.querySelector('[data-pending="true"]')) {
+                    cardsRow.classList.remove("d-none");
+                    syncBanner.classList.add("d-none");
+                }
             });
             observer.observe(stage, { childList: true, subtree: true });
         })();

@@ -46,8 +46,8 @@ public class TournamentCreateViewModel : IValidatableObject
 
     public int CandidateCount => UseRandomModels ? RandomCount : SelectedModelIds.Distinct().Count();
 
-    /// <summary>Kralın Tepesi'nde N aday için N-1 maç, her maçta iki model isteği vardır.</summary>
-    public static int EstimateRequests(int candidateCount) => Math.Max(0, candidateCount - 1) * 2;
+    /// <summary>Kralın Tepesi'nde N aday için N-1 maç vardır; kazananın cevabı korunduğu için toplam N istek atılır.</summary>
+    public static int EstimateRequests(int candidateCount) => candidateCount >= 2 ? candidateCount : 0;
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {

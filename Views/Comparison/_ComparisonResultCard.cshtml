@@ -11,10 +11,15 @@
     var isBlind = Model.Comparison?.IsBlind ?? (ViewData["IsBlind"] as bool? ?? false);
     var hasVote = Model.Comparison?.Vote is not null || (ViewData["HasVote"] as bool ? ?? false);
 
-    var hideModelIdentity = isBlind && !hasVote;
+    var hiddenModelId = ViewData["HiddenModelId"] as int?;
+    var hideKingIdentity = hiddenModelId.HasValue && Model.ModelId == hiddenModelId.Value;
+    var hideModelIdentity = (isBlind && !hasVote) || hideKingIdentity;
 
-    // Kör modda oy verilene kadar yalnızca "Model A / Model B" rozeti görünür, model adı yazılmaz.
-    var modelName = hideModelIdentity ? null : (Model.ModelCatalog?.DisplayName ?? "Bilinmeyen model");
+    // Kör modda oy verilene kadar yalnızca "Model A / Model B" rozeti görünür;
+    // kör turnuvada tahtta kalan kralın adı ise turnuva bitene veya elenene kadar gizli tutulur.
+    var modelName = hideKingIdentity
+        ? "Gizli Kral"
+        : (hideModelIdentity ? null : (Model.ModelCatalog?.DisplayName ?? "Bilinmeyen model"));
 }
 
 @* Attribute'u string olarak basmak tırnakları &quot; diye encode ediyordu; JS '[data-pending="true"]' arar. *@

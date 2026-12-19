@@ -32,6 +32,21 @@ public class TournamentService
         _apiKeys = apiKeys;
     }
 
+    public Task<List<Tournament>> GetUserTournamentsAsync(string userId, CancellationToken ct = default)
+    {
+        return _db.Tournaments
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Include(t => t.ChampionModel)
+            .Include(t => t.Candidates)
+            .Include(t => t.Comparisons)
+                .ThenInclude(c => c.Vote)
+            .Where(t => t.UserId == userId)
+            .OrderByDescending(t => t.CreatedAt)
+            .ToListAsync(ct);
+
+    }
+
     public Task<Tournament?> GetTournamentAsync(int tournamentId, string userId, CancellationToken ct = default)
     {
         return _db.Tournaments
@@ -127,6 +142,21 @@ public class TournamentService
         return tournament;
     }
 
+    public async Task<bool> DeleteTournamentAsync(int tournamentId, string userId, CancellationToken ct = default)
+    {
+        var tournament = await _db.Tournaments
+            .FirstOrDefaultAsync(t => t.Id == tournamentId && t.UserId == userId, ct);
+        
+        if(tournament is null)
+        {
+            return false;
+        }
+
+        _db.Tournaments.Remove(tournament);
+        await _db.SaveChangesAsync(ct);
+        return true;
+    }
+
     /// <summary>
     /// Turnuva devam ediyorsa oylanmamış mevcut maçı döner; yoksa Kralın Tepesi kuralına göre
     /// sıradaki maçı oluşturur. Sırada rakip kalmadıysa turnuvayı şampiyonu belirleyerek kapatır.
@@ -207,6 +237,18 @@ public class TournamentService
             (modelAId, modelBId) = (modelBId, modelAId);
         }
 
+        // Kralın önceki turdaki başarılı cevabı korunur; yeni turda aynı modele tekrar API isteği atılmaz.
+        ComparisonResult? kingPreviousResult = null;
+        if (king is not null)
+        {
+            kingPreviousResult = tournament.Comparisons
+                .OrderByDescending(c => c.RoundNumber)
+                .SelectMany(c => c.ComparisonResults)
+                .FirstOrDefault(r => r.ModelId == king.ModelId
+                                     && r.Output is not null
+                                     && string.IsNullOrWhiteSpace(r.Error));
+        }
+
         var nextRound = (tournament.Comparisons.Select(c => c.RoundNumber).DefaultIfEmpty(0).Max() ?? 0) + 1;
 
         var comparison = new Comparison
@@ -223,8 +265,8 @@ public class TournamentService
             CreatedAt = DateTime.UtcNow,
             ComparisonResults = new List<ComparisonResult>
             {
-                new() { ModelId = modelAId, Slot = ResultSlot.A },
-                new() { ModelId = modelBId, Slot = ResultSlot.B }
+                CreateSlotResult(modelAId, ResultSlot.A, kingPreviousResult),
+                CreateSlotResult(modelBId, ResultSlot.B, kingPreviousResult)
             }
         };
 
@@ -443,6 +485,27 @@ public class TournamentService
         }
 
         return true;
+    }
+
+    private static ComparisonResult CreateSlotResult(int modelId, ResultSlot slot, ComparisonResult? cached)
+    {
+        if (cached is null || cached.ModelId != modelId)
+        {
+            return new ComparisonResult { ModelId = modelId, Slot = slot };
+        }
+
+        return new ComparisonResult
+        {
+            ModelId = modelId,
+            Slot = slot,
+            Output = cached.Output,
+            InputTokens = cached.InputTokens,
+            OutputTokens = cached.OutputTokens,
+            LatencyMs = cached.LatencyMs,
+            TimeToFirstTokenMs = cached.TimeToFirstTokenMs,
+            TokensPerSecond = cached.TokensPerSecond,
+            EstimatedCost = cached.EstimatedCost
+        };
     }
 
     private async Task CompleteTournamentAsync(Tournament tournament, TournamentCandidate champion, CancellationToken ct)
