@@ -32,6 +32,21 @@ public class TournamentService
         _apiKeys = apiKeys;
     }
 
+    public Task<List<Tournament>> GetUserTournamentsAsync(string userId, CancellationToken ct = default)
+    {
+        return _db.Tournaments
+            .AsNoTracking()
+            .AsSplitQuery()
+            .Include(t => t.ChampionModel)
+            .Include(t => t.Candidates)
+            .Include(t => t.Comparisons)
+                .ThenInclude(c => c.Vote)
+            .Where(t => t.UserId == userId)
+            .OrderByDescending(t => t.CreatedAt)
+            .ToListAsync(ct);
+
+    }
+
     public Task<Tournament?> GetTournamentAsync(int tournamentId, string userId, CancellationToken ct = default)
     {
         return _db.Tournaments
@@ -125,6 +140,21 @@ public class TournamentService
         _db.Tournaments.Add(tournament);
         await _db.SaveChangesAsync(ct);
         return tournament;
+    }
+
+    public async Task<bool> DeleteTournamentAsync(int tournamentId, string userId, CancellationToken ct = default)
+    {
+        var tournament = await _db.Tournaments
+            .FirstOrDefaultAsync(t => t.Id == tournamentId && t.UserId == userId, ct);
+        
+        if(tournament is null)
+        {
+            return false;
+        }
+
+        _db.Tournaments.Remove(tournament);
+        await _db.SaveChangesAsync(ct);
+        return true;
     }
 
     /// <summary>
