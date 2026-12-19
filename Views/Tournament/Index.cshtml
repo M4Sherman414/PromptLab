@@ -1,0 +1,212 @@
+@using PromptLab.Models
+@model List<Tournament>
+@{
+    ViewData["Title"] = "Turnuvalarım";
+    var inProgressCount = Model.Count(t => t.Status == TournamentStatus.InProgress);
+    var completedCount = Model.Count(t => t.Status == TournamentStatus.Completed);
+}
+
+@functions {
+    private static string SummarizePrompt(string prompt)
+    {
+        var singleLine = string.Join(' ', prompt.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return singleLine.Length <= 90 ? singleLine : singleLine[..87] + "...";
+    }
+}
+
+@section Styles {
+    <link rel="stylesheet" href="~/css/comparison.css" asp-append-version="true" />
+}
+
+<div class="d-flex justify-content-between align-items-center flex-wrap gap-3 mb-4">
+    <div>
+        <h1 class="mb-1"><i class="bi bi-trophy me-2 text-warning"></i>Turnuvalarım</h1>
+        <p class="text-muted mb-0">Devam eden turnuvalarınıza kaldığınız yerden dönebilir veya bitenlerin sonuçlarını inceleyebilirsiniz.</p>
+    </div>
+    <a asp-action="Create" class="btn btn-primary">
+        <i class="bi bi-plus-lg me-1"></i>Yeni turnuva
+    </a>
+</div>
+
+@if (TempData["Message"] is string message)
+{
+    <div class="alert alert-success">@message</div>
+}
+@if (TempData["Error"] is string error)
+{
+    <div class="alert alert-danger">@error</div>
+}
+<div class="alert alert-danger d-none" id="tournament-error" role="alert"></div>
+
+@if (Model.Count == 0)
+{
+    <div class="card">
+        <div class="card-body text-center py-5">
+            <i class="bi bi-trophy fs-1 text-muted d-block mb-3"></i>
+            <h2 class="h5">Henüz turnuvanız yok</h2>
+            <p class="text-muted mb-3">Birden fazla modeli Kralın Tepesi formatında yarıştırıp şampiyonu bulun.</p>
+            <a asp-action="Create" class="btn btn-primary">İlk turnuvayı başlat</a>
+        </div>
+    </div>
+}
+else
+{
+    <div class="mb-3" id="tournament-filter-wrap">
+        <div class="mode-switch" role="group" aria-label="Turnuva filtresi" id="tournament-filter">
+            <button type="button" class="mode-switch-btn active" data-filter="all">
+                Tümü (<span data-count="all">@Model.Count</span>)
+            </button>
+            <button type="button" class="mode-switch-btn" data-filter="inprogress">
+                <i class="bi bi-play-circle me-1"></i>Devam eden (<span data-count="inprogress">@inProgressCount</span>)
+            </button>
+            <button type="button" class="mode-switch-btn" data-filter="completed">
+                <i class="bi bi-check-circle me-1"></i>Tamamlanan (<span data-count="completed">@completedCount</span>)
+            </button>
+        </div>
+    </div>
+
+    <div class="list-group shadow-sm" id="tournament-list">
+        @foreach (var t in Model)
+        {
+            var isCompleted = t.Status == TournamentStatus.Completed;
+            var statusKey = isCompleted ? "completed" : "inprogress";
+            var completedMatches = t.Comparisons.Count(c => c.Vote is not null);
+            var plannedMatches = Math.Max(0, t.Candidates.Count - 1);
+
+            <div class="list-group-item list-group-item-action py-3 d-flex justify-content-between align-items-center gap-3 flex-wrap"
+                 data-status="@statusKey">
+                <a asp-action="Play" asp-route-id="@t.Id"
+                   class="flex-grow-1 min-w-0 text-decoration-none text-reset">
+                    <div class="d-flex align-items-center gap-2 mb-1 min-w-0 flex-wrap">
+                        <span class="badge @(isCompleted ? "text-bg-success" : "text-bg-warning") flex-shrink-0">
+                            @(isCompleted ? "Tamamlandı" : "Devam ediyor")
+                        </span>
+                        @if (t.IsBlind)
+                        {
+                            <span class="badge text-bg-dark flex-shrink-0">
+                                <i class="bi bi-eye-slash me-1"></i>Kör mod
+                            </span>
+                        }
+                        <span class="fw-semibold text-truncate">@SummarizePrompt(t.UserPrompt)</span>
+                    </div>
+                    <div class="small text-muted d-flex flex-wrap gap-3">
+                        <span><i class="bi bi-people me-1"></i>@t.Candidates.Count aday</span>
+                        <span><i class="bi bi-list-ol me-1"></i>@completedMatches / @plannedMatches maç</span>
+                        @if (isCompleted && t.ChampionModel is not null)
+                        {
+                            <span class="text-warning-emphasis fw-semibold">
+                                <i class="bi bi-award-fill me-1"></i>Şampiyon: @t.ChampionModel.DisplayName
+                            </span>
+                        }
+                    </div>
+                </a>
+
+                <div class="d-flex align-items-center gap-2 flex-shrink-0">
+                    <small class="text-muted text-nowrap me-1">
+                        @t.CreatedAt.ToLocalTime().ToString("dd.MM.yyyy HH:mm")
+                    </small>
+                    <a asp-action="Play" asp-route-id="@t.Id"
+                       class="btn btn-sm @(isCompleted ? "btn-outline-secondary" : "btn-primary")">
+                        @(isCompleted ? "İncele" : "Devam et")
+                    </a>
+                    <form asp-action="Delete" asp-route-id="@t.Id" method="post" class="d-inline tournament-delete-form"
+                          data-confirm="Bu turnuvayı ve tüm maçlarını silmek istediğinize emin misiniz?">
+                        <button type="submit" class="btn btn-sm btn-outline-danger" title="Sil" aria-label="Sil">
+                            <i class="bi bi-trash"></i>
+                        </button>
+                    </form>
+                </div>
+            </div>
+        }
+    </div>
+
+    <div class="card d-none" id="tournament-empty-filter">
+        <div class="card-body text-center py-4 text-muted">
+            Bu kategoride henüz turnuva bulunmuyor.
+        </div>
+    </div>
+}
+
+@section Scripts {
+    <script>
+        (function () {
+            const filter = document.getElementById("tournament-filter");
+            const list = document.getElementById("tournament-list");
+            const emptyState = document.getElementById("tournament-empty-filter");
+            const errorBox = document.getElementById("tournament-error");
+            if (!filter || !list) return;
+
+            const buttons = filter.querySelectorAll(".mode-switch-btn");
+            let activeFilter = "all";
+
+            function applyFilter() {
+                const rows = list.querySelectorAll("[data-status]");
+                let visible = 0, inProgress = 0, completed = 0;
+
+                rows.forEach(function (row) {
+                    const st = row.dataset.status;
+                    if (st === "inprogress") inProgress++;
+                    if (st === "completed") completed++;
+
+                    const show = activeFilter === "all" || st === activeFilter;
+                    row.classList.toggle("d-none", !show);
+                    if (show) visible++;
+                });
+
+                const setCount = (k, val) => {
+                    const el = filter.querySelector('[data-count="' + k + '"]');
+                    if (el) el.textContent = val;
+                };
+                setCount("all", inProgress + completed);
+                setCount("inprogress", inProgress);
+                setCount("completed", completed);
+
+                list.classList.toggle("d-none", visible === 0);
+                emptyState?.classList.toggle("d-none", visible > 0);
+            }
+
+            buttons.forEach(function (btn) {
+                btn.addEventListener("click", function () {
+                    activeFilter = btn.dataset.filter;
+                    buttons.forEach(b => b.classList.toggle("active", b === btn));
+                    applyFilter();
+                });
+            });
+
+            list.addEventListener("submit", async function (e) {
+                const form = e.target.closest(".tournament-delete-form");
+                if (!form) return;
+
+                e.preventDefault();
+                if (!window.confirm(form.dataset.confirm || "Silmek istediğinize emin misiniz?")) return;
+
+                errorBox?.classList.add("d-none");
+                const btn = form.querySelector("button[type=submit]");
+                if (btn) btn.disabled = true;
+
+                try {
+                    const response = await fetch(form.action, {
+                        method: "POST",
+                        body: new FormData(form),
+                        headers: { "X-Requested-With": "XMLHttpRequest" }
+                    });
+
+                    if (!response.ok) {
+                        let data = null;
+                        try { data = await response.json(); } catch (_) { }
+                        throw new Error((data && data.error) || "Turnuva silinemedi (" + response.status + ").");
+                    }
+
+                    form.closest("[data-status]")?.remove();
+                    applyFilter();
+                } catch (err) {
+                    if (btn) btn.disabled = false;
+                    if (errorBox) {
+                        errorBox.textContent = err.message || "Silme sırasında bir hata oluştu.";
+                        errorBox.classList.remove("d-none");
+                    }
+                }
+            });
+        })();
+    </script>
+}
