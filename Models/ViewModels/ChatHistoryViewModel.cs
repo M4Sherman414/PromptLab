@@ -14,6 +14,8 @@ public class ChatHistoryItem
     public string ModelSummary { get; init; } = string.Empty;
     public bool IsFreeOnly { get; init; }
     public bool HasError { get; init; }
+
+    public bool IsStopped { get; init; }
     public bool IsPending { get; init; }
     public DateTime ActivityAt { get; init; }
 }

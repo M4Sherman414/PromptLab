@@ -19,7 +19,17 @@
         {
             <div class="chat-content markdown-body">@MarkdownRenderer.ToHtml(Model.Content)</div>
         }
-        @if (!isUser)
+        @if (!isUser && Model.IsStopped)
+        {
+            @* Durdurulan cevabın ölçümü yoktur; sohbet toplamlarına da katılmaz (chat.js yalnızca data-input-tokens'ı sayar). *@
+            <div class="chat-metrics">
+                <span class="badge text-bg-secondary chat-stopped-badge"
+                      title="Cevap tamamlanmadan durduruldu; token, latency ve cost bilgisi yok.">
+                    <i class="bi bi-stop-circle me-1"></i>Durduruldu
+                </span>
+            </div>
+        }
+        else if (!isUser)
         {
             @* data-* değerlerini chat.js okuyup sohbet toplamlarını hesaplar. *@
             <div class="chat-metrics"

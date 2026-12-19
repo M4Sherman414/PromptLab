@@ -14,6 +14,7 @@
 @section Styles {
     <link rel="stylesheet" href="~/css/chat.css" asp-append-version="true" />
     <link rel="stylesheet" href="~/css/comparison.css" asp-append-version="true" />
+    <link rel="stylesheet" href="~/css/model-picker.css" asp-append-version="true" />
 }
 
 @*
@@ -179,13 +180,13 @@ else
                        sohbet modunda hiç görünmez (comparison.css). *@
                     <div id="manual-model-pickers" class="compare-manual-row @(startRandom ? "is-collapsed" : "")">
                         <span class="badge text-bg-primary">A</span>
-                        <select asp-for="ModelAId" id="ModelAId" class="form-select form-select-sm compare-model-select" aria-label="Model A">
+                        <select asp-for="ModelAId" id="ModelAId" class="form-select form-select-sm compare-model-select" aria-label="Model A" data-model-picker>
                                 @foreach (var group in modelGroups)
                                 {
                                     <optgroup label="@(group.Key ? "Ücretsiz modeller" : "Ücretli modeller ($ / 1M tokens: input / output)")">
                                         @foreach (var m in group)
                                         {
-                                            <option value="@m.Id">
+                                            <option value="@m.Id" data-model-id="@m.OpenRouterModelId">
                                                 @m.DisplayName@(m.IsFree ? "" : $" — ${m.InputPricePerMillion:0.##} / ${m.OutputPricePerMillion:0.##}")
                                             </option>
                                         }
@@ -196,13 +197,13 @@ else
                                 title="Model A ile Model B'nin yerini değiştir" aria-label="Modellerin yerini değiştir">
                             <i class="bi bi-arrow-left-right"></i>
                         </button>
-                        <select asp-for="ModelBId" id="ModelBId" class="form-select form-select-sm compare-model-select" aria-label="Model B">
+                        <select asp-for="ModelBId" id="ModelBId" class="form-select form-select-sm compare-model-select" aria-label="Model B" data-model-picker>
                                 @foreach (var group in modelGroups)
                                 {
                                     <optgroup label="@(group.Key ? "Ücretsiz modeller" : "Ücretli modeller ($ / 1M tokens: input / output)")">
                                         @foreach (var m in group)
                                         {
-                                            <option value="@m.Id">
+                                            <option value="@m.Id" data-model-id="@m.OpenRouterModelId">
                                                 @m.DisplayName@(m.IsFree ? "" : $" — ${m.InputPricePerMillion:0.##} / ${m.OutputPricePerMillion:0.##}")
                                             </option>
                                         }
@@ -215,13 +216,13 @@ else
                     <div class="new-chat-toolbar">
                         @* Sohbet modu: tek model seçimi *@
                         <div id="chat-model-picker" class="@(isCompare ? "d-none" : "")" style="max-width: 60%;">
-                            <select asp-for="SelectedModelId" class="form-select form-select-sm" aria-label="Model">
+                            <select asp-for="SelectedModelId" class="form-select form-select-sm" aria-label="Model" data-model-picker>
                                 @foreach (var group in modelGroups)
                                 {
                                     <optgroup label="@(group.Key ? "Ücretsiz modeller" : "Ücretli modeller ($ / 1M tokens: input / output)")">
                                         @foreach (var m in group)
                                         {
-                                            <option value="@m.Id">
+                                            <option value="@m.Id" data-model-id="@m.OpenRouterModelId">
                                                 @m.DisplayName@(m.IsFree ? "" : $" — ${m.InputPricePerMillion:0.##} / ${m.OutputPricePerMillion:0.##}")
                                             </option>
                                         }
@@ -264,9 +265,11 @@ else
                             <i class="bi bi-sliders"></i><span class="d-none d-sm-inline ms-1" id="params-toggle-label">@(isCompare ? "Parametreler" : "System prompt")</span>
                         </button>
 
+                        @* Karşılaştırma cevapları akarken düğme "Durdur"a dönüşür (comparison.js). *@
                         <button type="submit" class="btn btn-primary btn-sm ms-auto" id="new-chat-submit" aria-label="Gönder">
                             <span class="spinner-border spinner-border-sm d-none" aria-hidden="true"></span>
                             <i class="bi bi-send"></i>
+                            <span class="stop-square d-none" aria-hidden="true"></span>
                         </button>
                     </div>
                 </div>
@@ -297,6 +300,7 @@ else
     </div>
 
     @section Scripts {
+        <script src="~/js/model-picker.js" asp-append-version="true"></script>
         <script src="~/js/comparison.js" asp-append-version="true"></script>
     }
 }

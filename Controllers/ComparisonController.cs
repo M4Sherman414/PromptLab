@@ -201,9 +201,24 @@ public class ComparisonController : Controller
                 }
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception) when (ct.IsCancellationRequested)
         {
-            // Kullanıcı sayfadan ayrıldı; yazılacak kimse yok.
+            // Kullanıcı "Durdur"a bastı ya da sayfadan ayrıldı; yazılacak kimse yok.
+            // (İptal, okunan akıştan OperationCanceledException ya da IOException olarak gelebilir.)
+            // Normal karşılaştırmada slot yarım metniyle "durduruldu" olarak kaydedilir; böylece sayfa
+            // yenilenince yeniden çalıştırılıp tekrar ücretlendirilmez. Turnuva maçı ise bekleyen
+            // hâlinde kalır ve oyun ekranı yeniden açılınca kaldığı yerden çalıştırılır.
+            if (prepared.Result.Comparison?.TournamentId is null)
+            {
+                try
+                {
+                    await _comparison.SaveSlotStoppedAsync(prepared.Result, markdown.Text);
+                }
+                catch (Exception saveEx)
+                {
+                    _logger.LogWarning(saveEx, "Durdurulan slot kaydedilemedi (Id {ComparisonId}, Slot {Slot}).", id, slot);
+                }
+            }
         }
         catch (OpenRouterException ex)
         {

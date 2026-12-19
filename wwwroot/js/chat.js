@@ -5,6 +5,9 @@
 //     delta → metin parçası balona eklenir
 //     done  → sunucunun render ettiği _ChatMessage (metriklerle) geçici balonun yerine geçer
 //     error → balonlar kaldırılır, mesaj kutuya geri konur, hata gösterilir (sunucu hiçbir şey kaydetmedi)
+// - Cevap beklenirken Gönder düğmesi "Durdur"a dönüşür. Durdurulunca fetch iptal edilir; sunucu o ana kadar
+//   gelen yarım cevabı "durduruldu" olarak kaydeder (ChatController.StreamMessage), balon ekranda kalır.
+//   Henüz hiç metin gelmediyse hiçbir şey kaydedilmez, mesaj kutuya geri konur.
 // - Enter gönderir, Shift+Enter yeni satır açar.
 // - Sohbet toplamlarını (tokens, latency, cost) ve input token artışını hesaplar.
 // JavaScript kapalıysa form normal POST ile çalışmaya devam eder.
@@ -21,6 +24,8 @@
     const sendButton = document.getElementById("chat-send");
     const spinner = sendButton.querySelector(".spinner-border");
     const sendIcon = sendButton.querySelector(".bi-send");
+    const stopIcon = sendButton.querySelector(".stop-square");
+    const sendLabel = document.getElementById("chat-send-label");
     const typing = document.getElementById("chat-typing");
     const empty = document.getElementById("chat-empty");
     const errorBox = document.getElementById("chat-error");
@@ -30,6 +35,8 @@
     const streamUrl = form.dataset.streamUrl;
     const numberFormat = new Intl.NumberFormat("tr-TR");
     let busy = false;
+    let abortController = null; // Akış sürerken "Durdur" bununla fetch'i iptal eder.
+    let stopRequested = false;
 
     function scrollToBottom() {
         messages.scrollTop = messages.scrollHeight;
@@ -65,12 +72,23 @@
         prompt.style.height = Math.min(prompt.scrollHeight, 200) + "px";
     }
 
+    // Meşgulken düğme tıklanabilir kalır ve "Durdur" olur; durdurma isteği gidince kısa süre döner.
+    function setStopMode(value) {
+        sendButton.classList.toggle("btn-primary", !value);
+        sendButton.classList.toggle("is-stop", value);
+        sendButton.title = value ? "Cevabı durdur" : "";
+        sendButton.setAttribute("aria-label", value ? "Cevabı durdur" : "Gönder");
+        sendIcon.classList.toggle("d-none", value);
+        stopIcon?.classList.toggle("d-none", !value);
+        if (sendLabel) sendLabel.textContent = value ? "Durdur" : "Gönder";
+    }
+
     function setBusy(value) {
         busy = value;
         prompt.disabled = value;
-        sendButton.disabled = value;
-        spinner.classList.toggle("d-none", !value);
-        sendIcon.classList.toggle("d-none", value);
+        sendButton.disabled = false;
+        spinner.classList.add("d-none");
+        setStopMode(value);
         typing.classList.toggle("d-none", !value);
         if (value) {
             // "yazıyor…" balonu her zaman listenin en altında dursun.
@@ -199,6 +217,29 @@
         }
     }
 
+    function stop() {
+        if (!busy || !abortController || stopRequested) {
+            return;
+        }
+        stopRequested = true;
+        sendButton.disabled = true;
+        abortController.abort();
+    }
+
+    // Durdurulan geçici balon kalıcı hâle gelir: imleç kalkar, altına "Durduruldu" rozeti eklenir.
+    // Sunucu aynı yarım cevabı IsStopped olarak kaydetti; sayfa yenilenince _ChatMessage aynı görünümü verir.
+    function finalizeStoppedRow(streamingRow) {
+        streamingRow.row.classList.remove("chat-streaming");
+        const metrics = document.createElement("div");
+        metrics.className = "chat-metrics";
+        metrics.innerHTML =
+            '<span class="badge text-bg-secondary chat-stopped-badge" ' +
+            'title="Cevap tamamlanmadan durduruldu; token, latency ve cost bilgisi yok.">' +
+            '<i class="bi bi-stop-circle me-1"></i>Durduruldu</span>';
+        streamingRow.row.querySelector(".chat-bubble").appendChild(metrics);
+        if (window.enhanceCodeBlocks) window.enhanceCodeBlocks(streamingRow.row);
+    }
+
     async function send() {
         const text = prompt.value.trim();
         if (busy || !text) {
@@ -220,11 +261,14 @@
 
         let streaming = null;
         let finished = false;
+        abortController = new AbortController();
+        stopRequested = false;
 
         try {
             const response = await fetch(streamUrl, {
                 method: "POST",
                 body: body,
+                signal: abortController.signal,
                 headers: {
                     "X-Requested-With": "XMLHttpRequest",
                     "Accept": "text/event-stream"
@@ -291,6 +335,24 @@
                 throw new Error("Bağlantı cevap tamamlanmadan kesildi. Lütfen tekrar deneyin.");
             }
         } catch (err) {
+            if (stopRequested && !finished && streaming && streaming.content.textContent.trim()) {
+                // Kullanıcı durdurdu ve cevabın bir kısmı geldi: sunucu yarım cevabı kaydetti, balon kalır.
+                finalizeStoppedRow(streaming);
+                streaming = null;
+                return;
+            }
+            if (stopRequested && !finished) {
+                // Henüz metin gelmeden durduruldu: sunucu hiçbir şey kaydetmedi, mesaj kutuya geri konur.
+                if (streaming) streaming.row.remove();
+                userRow.remove();
+                if (!messages.querySelector(".chat-row:not(#chat-typing)")) {
+                    empty.classList.remove("d-none");
+                }
+                prompt.value = text;
+                autoResize();
+                return;
+            }
+
             // Akış tamamlanmadıysa sunucu mesajı kaydetmemiştir: balonlar kaldırılır,
             // metin kutuya geri konur, kullanıcı tekrar deneyebilir.
             if (streaming) {
@@ -304,6 +366,8 @@
             autoResize();
             showError(err.message || "Beklenmeyen bir hata oluştu.");
         } finally {
+            abortController = null;
+            stopRequested = false;
             setBusy(false);
             prompt.focus({ preventScroll: true });
             if (following) scrollToBottom();
@@ -312,7 +376,11 @@
 
     form.addEventListener("submit", function (e) {
         e.preventDefault();
-        send();
+        if (busy) {
+            stop();
+        } else {
+            send();
+        }
     });
 
     prompt.addEventListener("keydown", function (e) {
@@ -323,6 +391,13 @@
     });
 
     prompt.addEventListener("input", autoResize);
+
+    // Cevap akarken Esc de durdurur (yazma kutusu o sırada devre dışı olduğu için belge dinlenir).
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && busy) {
+            stop();
+        }
+    });
 
     updateMetrics();
     scrollToBottom();

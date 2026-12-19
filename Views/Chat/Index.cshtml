@@ -92,6 +92,10 @@ else
                         {
                             <span class="badge text-bg-warning ms-1">Bekliyor</span>
                         }
+                        else if (item.IsStopped)
+                        {
+                            <span class="badge text-bg-secondary ms-1">Durduruldu</span>
+                        }
                         else if (item.HasError)
                         {
                             <span class="badge text-bg-danger ms-1">Hata</span>

@@ -39,6 +39,14 @@ public class ComparisonService
     /// <summary>Rastgele modda bir slot için en fazla kaç kez yeni model denenir.</summary>
     private const int MaxModelReplacements = 3;
 
+    /// <summary>
+    /// Kullanıcı akışı durdurduğunda slotun Error alanına yazılan metin. Error dolu olduğu için
+    /// slot tamamlanmış sayılır (sayfa yenilenince yeniden çalıştırılmaz) ve oylama kapanır.
+    /// </summary>
+    public const string StoppedError = "Kullanıcı tarafından durduruldu.";
+
+    public static bool IsStopped(ComparisonResult? result) => result?.Error == StoppedError;
+
     private readonly ApplicationDbContext _db;
     private readonly OpenRouterClient _client;
     private readonly ApiKeyService _apiKeys;
@@ -503,6 +511,23 @@ public class ComparisonService
         }
 
         result.Error = FormatHttpError(ex);
+        await _db.SaveChangesAsync(CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Akışı durdurulan slotu kaydeder: o ana kadar gelen yarım metin Output'a, durdurma bilgisi Error'a yazılır.
+    /// Token ve maliyet bilgisi yoktur, çünkü OpenRouter bunları yalnızca cevap tamamlanınca gönderir.
+    /// Slot bu arada tamamlandıysa ya da hata aldıysa dokunulmaz.
+    /// </summary>
+    public async Task SaveSlotStoppedAsync(ComparisonResult result, string partialText)
+    {
+        if (result.Output is not null || result.Error is not null)
+        {
+            return;
+        }
+
+        result.Output = string.IsNullOrWhiteSpace(partialText) ? null : partialText;
+        result.Error = StoppedError;
         await _db.SaveChangesAsync(CancellationToken.None);
     }
 
