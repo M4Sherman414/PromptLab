@@ -218,7 +218,7 @@
                 const matches = Math.max(0, n - 1);
                 document.getElementById('estimate-candidates').textContent = n;
                 document.getElementById('estimate-matches').textContent = matches;
-                document.getElementById('estimate-requests').textContent = matches * 2;
+                document.getElementById('estimate-requests').textContent = n >= 2 ? n : 0;
             }
 
             checks.forEach(c => c.addEventListener('change', () => {

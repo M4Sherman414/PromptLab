@@ -237,6 +237,18 @@ public class TournamentService
             (modelAId, modelBId) = (modelBId, modelAId);
         }
 
+        // Kralın önceki turdaki başarılı cevabı korunur; yeni turda aynı modele tekrar API isteği atılmaz.
+        ComparisonResult? kingPreviousResult = null;
+        if (king is not null)
+        {
+            kingPreviousResult = tournament.Comparisons
+                .OrderByDescending(c => c.RoundNumber)
+                .SelectMany(c => c.ComparisonResults)
+                .FirstOrDefault(r => r.ModelId == king.ModelId
+                                     && r.Output is not null
+                                     && string.IsNullOrWhiteSpace(r.Error));
+        }
+
         var nextRound = (tournament.Comparisons.Select(c => c.RoundNumber).DefaultIfEmpty(0).Max() ?? 0) + 1;
 
         var comparison = new Comparison
@@ -253,8 +265,8 @@ public class TournamentService
             CreatedAt = DateTime.UtcNow,
             ComparisonResults = new List<ComparisonResult>
             {
-                new() { ModelId = modelAId, Slot = ResultSlot.A },
-                new() { ModelId = modelBId, Slot = ResultSlot.B }
+                CreateSlotResult(modelAId, ResultSlot.A, kingPreviousResult),
+                CreateSlotResult(modelBId, ResultSlot.B, kingPreviousResult)
             }
         };
 
@@ -473,6 +485,27 @@ public class TournamentService
         }
 
         return true;
+    }
+
+    private static ComparisonResult CreateSlotResult(int modelId, ResultSlot slot, ComparisonResult? cached)
+    {
+        if (cached is null || cached.ModelId != modelId)
+        {
+            return new ComparisonResult { ModelId = modelId, Slot = slot };
+        }
+
+        return new ComparisonResult
+        {
+            ModelId = modelId,
+            Slot = slot,
+            Output = cached.Output,
+            InputTokens = cached.InputTokens,
+            OutputTokens = cached.OutputTokens,
+            LatencyMs = cached.LatencyMs,
+            TimeToFirstTokenMs = cached.TimeToFirstTokenMs,
+            TokensPerSecond = cached.TokensPerSecond,
+            EstimatedCost = cached.EstimatedCost
+        };
     }
 
     private async Task CompleteTournamentAsync(Tournament tournament, TournamentCandidate champion, CancellationToken ct)

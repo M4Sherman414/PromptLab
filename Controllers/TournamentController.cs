@@ -235,8 +235,14 @@ public class TournamentController : Controller
             return NotFound(new { error = "Maç bulunamadı." });
         }
 
+        var winnerModelId = updated.ComparisonResults
+            .FirstOrDefault(r => r.Slot == (choice.Value == VoteChoice.B ? ResultSlot.B : ResultSlot.A))
+            ?.ModelId;
+
         ViewData["IsBlind"] = updated.IsBlind;
         ViewData["HasVote"] = true;
+        // Kör turnuva bitmeden kazanan kralın adı açıklanmaz (sonraki turlarda cevabı korunduğu için ipucu vermesin).
+        ViewData["HiddenModelId"] = updated.IsBlind && !outcome.IsTournamentCompleted ? winnerModelId : null;
 
         var cards = new Dictionary<string, string>();
         foreach (var result in updated.ComparisonResults)

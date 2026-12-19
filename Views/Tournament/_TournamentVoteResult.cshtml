@@ -11,7 +11,10 @@
     var resultB = Model.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.B);
     var winnerResult = Model.Vote?.Choice == VoteChoice.B ? resultB : resultA;
     var loserResult = Model.Vote?.Choice == VoteChoice.B ? resultA : resultB;
-    var winnerName = winnerResult?.ModelCatalog?.DisplayName ?? "Bilinmeyen model";
+    var hideKingName = Model.IsBlind && !isCompleted;
+    var winnerName = hideKingName
+        ? "Gizli Kral"
+        : (winnerResult?.ModelCatalog?.DisplayName ?? "Bilinmeyen model");
     var loserName = loserResult?.ModelCatalog?.DisplayName ?? "Bilinmeyen model";
     var winnerSlot = winnerResult?.Slot.ToString() ?? "";
     var playUrl = Url.Action("Play", "Tournament", new { id = tournamentId });

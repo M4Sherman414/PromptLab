@@ -6,8 +6,13 @@
     var vote = Model.Vote;
     var resultA = Model.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.A);
     var resultB = Model.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.B);
-    var nameA = resultA?.ModelCatalog?.DisplayName ?? "Bilinmeyen model";
-    var nameB = resultB?.ModelCatalog?.DisplayName ?? "Bilinmeyen model";
+    var hiddenModelId = ViewData["HiddenModelId"] as int?;
+    var nameA = hiddenModelId.HasValue && resultA?.ModelId == hiddenModelId.Value
+        ? "Gizli Kral"
+        : (resultA?.ModelCatalog?.DisplayName ?? "Bilinmeyen model");
+    var nameB = hiddenModelId.HasValue && resultB?.ModelId == hiddenModelId.Value
+        ? "Gizli Kral"
+        : (resultB?.ModelCatalog?.DisplayName ?? "Bilinmeyen model");
 
     var choiceText = vote?.Choice switch
     {
