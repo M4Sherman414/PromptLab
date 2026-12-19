@@ -1,0 +1,123 @@
+/* Aranabilir model seçici (wwwroot/js/model-picker.js) */
+
+/* Gerçek <select> gizli kalır; form onunla gönderilir. */
+.model-picker-native {
+    display: none !important;
+}
+
+/* Düğme, yerine geçtiği .form-select ile aynı görünür (sınıflar select'ten kopyalanır). */
+.model-picker-trigger {
+    display: block;
+    min-width: 0;
+    text-align: left;
+    background-color: var(--bs-body-bg, #fff);
+}
+
+.model-picker-trigger-text {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.model-picker-trigger.is-open {
+    border-color: #86b7fe;
+    box-shadow: 0 0 0 0.25rem rgba(13, 110, 253, 0.25);
+}
+
+.model-picker-trigger:disabled {
+    background-color: var(--bs-secondary-bg, #e9ecef);
+}
+
+.model-picker-panel {
+    position: fixed;
+    z-index: 1080;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid #dee2e6;
+    border-radius: 0.5rem;
+    background: #ffffff;
+    box-shadow: 0 0.5rem 1.5rem rgba(11, 13, 18, 0.12);
+}
+
+.model-picker-search {
+    position: relative;
+    flex-shrink: 0;
+    padding: 0.5rem;
+    border-bottom: 1px solid #f1f3f5;
+}
+
+.model-picker-search .bi-search {
+    position: absolute;
+    top: 50%;
+    left: 1.15rem;
+    transform: translateY(-50%);
+    color: #adb5bd;
+    font-size: 0.8rem;
+    pointer-events: none;
+}
+
+.model-picker-search input {
+    padding-left: 1.9rem;
+}
+
+.model-picker-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0.25rem 0;
+    overscroll-behavior: contain;
+}
+
+.model-picker-group {
+    position: sticky;
+    top: -0.25rem;
+    z-index: 1;
+    padding: 0.45rem 0.75rem 0.25rem;
+    background: #ffffff;
+    color: #6c757d;
+    font-size: 0.75rem;
+    font-weight: 600;
+}
+
+.model-picker-option {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    padding: 0.35rem 0.75rem;
+    font-size: 0.875rem;
+    cursor: pointer;
+}
+
+.model-picker-option-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.model-picker-option-price {
+    flex-shrink: 0;
+    color: #6c757d;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.model-picker-option.is-active {
+    background: #f1f3f5;
+}
+
+.model-picker-option.is-selected {
+    color: #0d6efd;
+    font-weight: 600;
+    box-shadow: inset 3px 0 0 #0d6efd;
+}
+
+.model-picker-empty {
+    padding: 0.75rem;
+    color: #6c757d;
+    font-size: 0.875rem;
+    text-align: center;
+}

@@ -69,8 +69,11 @@
             return;
         }
 
-        const hasError = (slotA && slotA.querySelector(".alert-danger"))
-            || (slotB && slotB.querySelector(".alert-danger"));
+        const errorSelector = '.alert-danger, [data-error="true"]';
+        const hasError = (slotA && slotA.querySelector(errorSelector))
+            || (slotB && slotB.querySelector(errorSelector));
+        const wasStopped = (slotA && slotA.querySelector('[data-stopped="true"]'))
+            || (slotB && slotB.querySelector('[data-stopped="true"]'));
 
         voteSection.classList.remove("d-none");
 
@@ -85,7 +88,9 @@
                 panel.innerHTML =
                     '<div class="card-body py-3 text-warning-emphasis">' +
                     '<i class="bi bi-exclamation-circle me-1"></i>' +
-                    'Modellerden biri yanıt üretemediği için bu karşılaştırmada oylama yapılamaz.' +
+                    (wasStopped
+                        ? 'Karşılaştırma durdurulduğu için oylama yapılamaz.'
+                        : 'Modellerden biri yanıt üretemediği için bu karşılaştırmada oylama yapılamaz.') +
                     '</div>';
             }
         }
@@ -226,6 +231,7 @@
     const submitBtn = document.getElementById("new-chat-submit");
     const spinner = submitBtn ? submitBtn.querySelector(".spinner-border") : null;
     const sendIcon = submitBtn ? submitBtn.querySelector(".bi-send") : null;
+    const stopIcon = submitBtn ? submitBtn.querySelector(".stop-square") : null;
     const errorBox = document.getElementById("home-error");
 
     const battleStage = document.getElementById("battle-stage");
@@ -235,6 +241,13 @@
     const slotBContainer = document.getElementById("slot-container-B");
 
     let busy = false;
+    // Cevaplar akarken "Durdur" iki slotun isteğini birlikte iptal eder.
+    let abortController = null;
+
+    // Oylama paneli bir karşılaştırmada hata/durdurma mesajıyla değiştirilebilir;
+    // yeni karşılaştırmada ilk hâline döner.
+    const votePanel = document.getElementById("vote-buttons-panel");
+    const votePanelHtml = votePanel ? votePanel.innerHTML : "";
 
     // Yazma kutusunun ortadan alta (ya da geri) inişini yumuşatır (FLIP tekniği):
     // önce eski konum ölçülür, düzen değişir, yeni konum ölçülür; kutu eski yerine kaydırılıp
@@ -345,6 +358,28 @@
         if (submitBtn) submitBtn.disabled = value;
         spinner?.classList.toggle("d-none", !value);
         sendIcon?.classList.toggle("d-none", value);
+        setStopMode(false);
+    }
+
+    // Slotlar akarken gönder düğmesi tıklanabilir "Durdur" düğmesine dönüşür.
+    function setStopMode(value) {
+        if (!submitBtn) return;
+        if (value) {
+            submitBtn.disabled = false;
+            spinner?.classList.add("d-none");
+            sendIcon?.classList.add("d-none");
+        }
+        stopIcon?.classList.toggle("d-none", !value);
+        submitBtn.classList.toggle("btn-primary", !value);
+        submitBtn.classList.toggle("is-stop", value);
+        submitBtn.title = value ? "Karşılaştırmayı durdur" : "";
+        submitBtn.setAttribute("aria-label", value ? "Karşılaştırmayı durdur" : "Gönder");
+    }
+
+    function stopComparison() {
+        if (!abortController || abortController.signal.aborted) return;
+        abortController.abort();
+        if (submitBtn) submitBtn.disabled = true;
     }
 
     function escapeHtml(text) {
@@ -438,7 +473,53 @@
         }
     }
 
-    async function runSlot(comparisonId, slot, slotUrl, antiForgery, container, fallbackModelName) {
+    // Durdurulan slotun kartı: o ana kadar gelen yarım cevap kalır, bekleme işaretleri kalkar.
+    // Sunucu aynı durumu kaydetti (ComparisonService.SaveSlotStoppedAsync); sayfa yenilenince kart aynı görünür.
+    function markSlotStopped(container, slot, modelName) {
+        let card = container.querySelector(".comparison-card");
+        if (!card) {
+            container.innerHTML = renderLoadingCard(slot, modelName);
+            card = container.querySelector(".comparison-card");
+        }
+
+        card.dataset.pending = "false";
+        card.dataset.error = "true";
+        card.dataset.stopped = "true";
+
+        const headerSpinner = card.querySelector(".comparison-card-header .spinner-border");
+        if (headerSpinner) {
+            const badge = document.createElement("span");
+            badge.className = "badge text-bg-secondary";
+            badge.innerHTML = '<i class="bi bi-stop-circle me-1"></i>Durduruldu';
+            headerSpinner.replaceWith(badge);
+        }
+
+        const body = card.querySelector(".comparison-card-body");
+        const output = body && body.querySelector(".comparison-output");
+        const hasText = Boolean(output && output.textContent.trim());
+        if (body) {
+            body.classList.remove("d-flex", "align-items-start", "align-items-center");
+            if (hasText) {
+                output.classList.remove("comparison-streaming");
+            } else {
+                body.innerHTML = "";
+            }
+            const note = document.createElement("div");
+            note.className = "comparison-stopped-note text-muted small" + (hasText ? " mt-2" : "");
+            note.innerHTML = '<i class="bi bi-stop-circle me-1"></i>' +
+                (hasText ? "Yanıt tamamlanmadan durduruldu." : "Yanıt gelmeden durduruldu.");
+            body.appendChild(note);
+        }
+
+        const metrics = card.querySelector(".comparison-card-footer .chat-metrics");
+        if (metrics) {
+            metrics.innerHTML = '<span><i class="bi bi-dash-circle"></i> Durdurulduğu için ölçüm yok</span>';
+        }
+
+        if (window.enhanceCodeBlocks) window.enhanceCodeBlocks(card);
+    }
+
+    async function runSlot(comparisonId, slot, slotUrl, antiForgery, container, fallbackModelName, signal) {
         let cardBody = null;
         let outputEl = null;
         let finished = false;
@@ -454,6 +535,7 @@
             const response = await fetch(slotUrl, {
                 method: "POST",
                 body: body,
+                signal: signal,
                 headers: {
                     "X-Requested-With": "XMLHttpRequest",
                     "Accept": "text/event-stream"
@@ -524,6 +606,13 @@
                 throw new Error("Bağlantı cevap tamamlanmadan kesildi. Lütfen tekrar deneyin.");
             }
         } catch (err) {
+            if (signal && signal.aborted) {
+                // Kullanıcı durdurdu. Bu slot o sırada zaten bittiyse kartına dokunulmaz.
+                if (!finished) {
+                    markSlotStopped(container, slot, fallbackModelName || "");
+                }
+                return;
+            }
             container.innerHTML = renderSlotErrorCard(
                 slot,
                 fallbackModelName || "",
@@ -649,12 +738,17 @@
                 window.history.replaceState({}, "", startData.resultUrl);
             }
 
-            document.getElementById("vote-section")?.classList.add("d-none");
+            const voteSection = document.getElementById("vote-section");
+            voteSection?.classList.add("d-none");
+            resetVoteSection();
             updateBattleStatus();
 
+            abortController = new AbortController();
+            setStopMode(true);
+
             await Promise.all([
-                runSlot(startData.comparisonId, "A", slotUrl, antiForgery, slotAContainer, modelAName),
-                runSlot(startData.comparisonId, "B", slotUrl, antiForgery, slotBContainer, modelBName)
+                runSlot(startData.comparisonId, "A", slotUrl, antiForgery, slotAContainer, modelAName, abortController.signal),
+                runSlot(startData.comparisonId, "B", slotUrl, antiForgery, slotBContainer, modelBName, abortController.signal)
             ]);
 
             finishBattle(startData.comparisonId);
@@ -667,9 +761,21 @@
             autoResize();
             showError(err.message || "Karşılaştırma başlatılırken bir hata oluştu.");
         } finally {
+            abortController = null;
             setBusy(false);
             prompt.focus();
         }
+    }
+
+    // Önceki karşılaştırmadan kalan oy sonucu ya da hata mesajı temizlenir, oy düğmeleri geri gelir.
+    function resetVoteSection() {
+        const panel = document.getElementById("vote-buttons-panel");
+        if (panel) {
+            panel.innerHTML = votePanelHtml;
+            panel.classList.remove("d-none");
+        }
+        const resultContainer = document.getElementById("vote-result-container");
+        if (resultContainer) resultContainer.innerHTML = "";
     }
 
     modeButtons.forEach(function (btn) {
@@ -682,9 +788,16 @@
     prompt.addEventListener("keydown", function (e) {
         if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
             e.preventDefault();
-            if (prompt.value.trim()) {
+            // Cevaplar akarken Enter karşılaştırmayı durdurmasın; durdurma yalnızca düğmeyle ya da Esc ile.
+            if (prompt.value.trim() && !busy) {
                 form.requestSubmit();
             }
+        }
+    });
+
+    document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && busy && abortController && !document.querySelector(".model-picker-panel:not(.d-none)")) {
+            stopComparison();
         }
     });
 
@@ -693,6 +806,7 @@
     form.addEventListener("submit", function (e) {
         if (busy) {
             e.preventDefault();
+            stopComparison(); // Yalnızca cevaplar akarken bir şey yapar.
             return;
         }
 
@@ -735,6 +849,8 @@
         changed.addEventListener("change", function () {
             if (changed.value === other.value && previous && previous !== changed.value) {
                 other.value = previous;
+                // Aranabilir seçici (model-picker.js) düğmesindeki yazıyı güncellesin.
+                other.dispatchEvent(new Event("change", { bubbles: true }));
             }
             previous = changed.value;
         });
@@ -747,6 +863,9 @@
         const a = modelASelect.value;
         modelASelect.value = modelBSelect.value;
         modelBSelect.value = a;
+        // Aranabilir seçici (model-picker.js) düğmelerindeki yazılar güncellensin.
+        modelASelect.dispatchEvent(new Event("change", { bubbles: true }));
+        modelBSelect.dispatchEvent(new Event("change", { bubbles: true }));
     });
 
     const homeTokenInput = form.querySelector('input[name="__RequestVerificationToken"]');

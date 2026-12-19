@@ -110,10 +110,12 @@
         <textarea name="prompt" id="chat-prompt" class="form-control" rows="1" maxlength="20000"
                   placeholder="Mesajınızı yazın… (Enter: gönder, Shift+Enter: yeni satır)"
                   required disabled="@(!hasApiKey)">@pendingPrompt</textarea>
+        @* Cevap akarken düğme "Durdur"a dönüşür (chat.js). *@
         <button type="submit" class="btn btn-primary" id="chat-send" disabled="@(!hasApiKey)">
             <span class="spinner-border spinner-border-sm d-none" aria-hidden="true"></span>
             <i class="bi bi-send"></i>
-            <span class="d-none d-sm-inline ms-1">Gönder</span>
+            <span class="stop-square d-none" aria-hidden="true"></span>
+            <span class="d-none d-sm-inline ms-1" id="chat-send-label">Gönder</span>
         </button>
     </form>
 </div>

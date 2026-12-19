@@ -5,6 +5,7 @@
     var tr = CultureInfo.GetCultureInfo("tr-TR");
     var isPending = Model.Output is null && string.IsNullOrWhiteSpace(Model.Error);
     var hasError = !string.IsNullOrWhiteSpace(Model.Error);
+    var isStopped = PromptLab.Services.ComparisonService.IsStopped(Model);
     var slotLabel = Model.Slot == ResultSlot.A ? "Model A" : "Model B";
     var badgeClass = Model.Slot == ResultSlot.A ? "text-bg-primary" : "text-bg-dark";
     
@@ -23,7 +24,8 @@
 }
 
 @* Attribute'u string olarak basmak tırnakları &quot; diye encode ediyordu; JS '[data-pending="true"]' arar. *@
-<div class="comparison-card shadow-sm" data-slot="@Model.Slot" data-pending="@(isPending ? "true" : "false")">
+<div class="comparison-card shadow-sm" data-slot="@Model.Slot" data-pending="@(isPending ? "true" : "false")"
+     data-error="@(hasError ? "true" : "false")" data-stopped="@(isStopped ? "true" : "false")">
     <div class="comparison-card-header">
         <div class="d-flex align-items-center gap-2 text-truncate flex-wrap">
             <span class="badge @badgeClass">@slotLabel</span>
@@ -41,6 +43,10 @@
         {
             <span class="spinner-border spinner-border-sm text-secondary" aria-hidden="true"></span>
         }
+        else if (isStopped)
+        {
+            <span class="badge text-bg-secondary"><i class="bi bi-stop-circle me-1"></i>Durduruldu</span>
+        }
         else if (hasError)
         {
             <span class="badge text-bg-danger">Hata</span>
@@ -53,6 +59,19 @@
             <div class="chat-typing">
                 <span></span><span></span><span></span>
                 <small class="text-muted ms-2">yanıt bekleniyor…</small>
+            </div>
+        }
+        else if (isStopped)
+        {
+            @* Durdurulan slot: o ana kadar gelen yarım cevap gösterilir. *@
+            @if (!string.IsNullOrWhiteSpace(Model.Output))
+            {
+                <div class="comparison-output markdown-body">@MarkdownRenderer.ToHtml(Model.Output)</div>
+            }
+            <div class="comparison-stopped-note text-muted small @(string.IsNullOrWhiteSpace(Model.Output) ? "" : "mt-2")">
+                <i class="bi bi-stop-circle me-1"></i>@(string.IsNullOrWhiteSpace(Model.Output)
+                    ? "Yanıt gelmeden durduruldu."
+                    : "Yanıt tamamlanmadan durduruldu.")
             </div>
         }
         else if (hasError)
