@@ -8,14 +8,12 @@
     ViewData["Title"] = $"Kralın Tepesi #{tournament.Id}";
 
     var hideUpcomingIdentities = tournament.IsBlind && !Model.IsCompleted;
-    var activeBlindMatch = tournament.IsBlind && match is { Vote: null };
 
     var resultA = match?.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.A);
     var resultB = match?.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.B);
     var isPendingA = resultA is not null && resultA.Output is null && string.IsNullOrWhiteSpace(resultA.Error);
     var isPendingB = resultB is not null && resultB.Output is null && string.IsNullOrWhiteSpace(resultB.Error);
     var hasAnyPending = match is null || resultA is null || resultB is null || isPendingA || isPendingB;
-    var hideUntilBothReady = activeBlindMatch && (isPendingA != isPendingB);
     var hasAnyError = resultA is not null && resultB is not null
         && (!string.IsNullOrWhiteSpace(resultA.Error) || !string.IsNullOrWhiteSpace(resultB.Error));
     var canVoteNow = match is not null && match.Vote is null && !hasAnyPending && !hasAnyError;
@@ -224,20 +222,7 @@
                  data-comparison-id="@match.Id"
                  data-slot-url="@Url.Action("StreamSlot", "Comparison")">
                 @Html.AntiForgeryToken()
-                @if (hideUntilBothReady)
-                {
-                    <div id="blind-sync-banner" class="card shadow-sm mb-3">
-                        <div class="card-body text-center py-5">
-                            <div class="spinner-border text-primary mb-3" role="status" aria-hidden="true"></div>
-                            <div class="fw-semibold">Yeni rakip yanıt üretiyor…</div>
-                            <div class="small text-muted mt-1">
-                                Kör mod aktif: Kralın hangi tarafta olduğu belli olmasın diye iki yanıt aynı anda açılacak.
-                            </div>
-                        </div>
-                    </div>
-                }
-
-                <div id="tournament-cards-row" class="row g-3 @(hideUntilBothReady ? "d-none" : "")">
+                <div class="row g-3">
                     @if (resultA is not null)
                     {
                         <div class="col-md-6" id="slot-container-A">
@@ -348,13 +333,6 @@
             const observer = new MutationObserver(function () {
                 const hasError = stage.querySelector(".alert-danger:not(#vote-error)");
                 retryForm.classList.toggle("d-none", !hasError);
-
-                const cardsRow = document.getElementById("tournament-cards-row");
-                const syncBanner = document.getElementById("blind-sync-banner");
-                if (cardsRow && syncBanner && !stage.querySelector('[data-pending="true"]')) {
-                    cardsRow.classList.remove("d-none");
-                    syncBanner.classList.add("d-none");
-                }
             });
             observer.observe(stage, { childList: true, subtree: true });
         })();
