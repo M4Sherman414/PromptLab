@@ -74,6 +74,7 @@ public class ComparisonService
             .AsNoTracking()
             .Include(c => c.ComparisonResults.OrderBy(r => r.Slot))
                 .ThenInclude(r => r.ModelCatalog)
+            .Include(c => c.Vote)
             .Where(c => c.UserId == userId && c.TournamentId == null)
             .OrderByDescending(c => c.CreatedAt)
             .ToListAsync(ct);

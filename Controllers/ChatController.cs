@@ -73,6 +73,7 @@ public class ChatController : Controller
         {
             var resultA = comparison.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.A);
             var resultB = comparison.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.B);
+            var hideModels = comparison.IsBlind && comparison.Vote is null;
             var modelAName = resultA?.ModelCatalog?.DisplayName ?? "Model A";
             var modelBName = resultB?.ModelCatalog?.DisplayName ?? "Model B";
 
@@ -81,8 +82,8 @@ public class ChatController : Controller
                 Id = comparison.Id,
                 Kind = HistoryItemKind.Comparison,
                 Title = BuildComparisonTitle(comparison.UserPrompt),
-                ModelSummary = $"{modelAName} vs {modelBName}",
-                IsFreeOnly = resultA?.ModelCatalog?.IsFree == true && resultB?.ModelCatalog?.IsFree == true,
+                ModelSummary = hideModels ? "Model A vs Model B (Kör mod)" : $"{modelAName} vs {modelBName}",
+                IsFreeOnly = !hideModels && resultA?.ModelCatalog?.IsFree == true && resultB?.ModelCatalog?.IsFree == true,
                 HasError = !string.IsNullOrWhiteSpace(resultA?.Error) || !string.IsNullOrWhiteSpace(resultB?.Error),
                 IsStopped = ComparisonService.IsStopped(resultA) || ComparisonService.IsStopped(resultB),
                 IsPending = (resultA is not null && resultA.Output is null && string.IsNullOrWhiteSpace(resultA.Error))
