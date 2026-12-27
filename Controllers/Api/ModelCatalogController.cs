@@ -101,10 +101,13 @@ public class ModelCatalogController : ControllerBase
             return NotFound();
         }
 
-        var isUsed = await _db.ComparisonResults.AnyAsync(r => r.ModelId == id);
+        var isUsed = await _db.ComparisonResults.AnyAsync(r => r.ModelId == id)
+                     || await _db.ChatSessions.AnyAsync(s => s.ModelId == id)
+                     || await _db.Tournaments.AnyAsync(t => t.ChampionModelId == id)
+                     || await _db.TournamentCandidates.AnyAsync(tc => tc.ModelId == id);
         if (isUsed)
         {
-            return Conflict("Bu model karşılaştırmalarda kullanıldı, silinemez. Pasifleştirin.");
+            return Conflict("Bu model sohbet, karşılaştırma veya turnuvalarda kullanıldığı için silinemez. Pasifleştirin.");
         }
 
         _db.ModelCatalogs.Remove(model);
