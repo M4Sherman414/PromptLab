@@ -31,5 +31,11 @@ public class ChatMessage
     [Precision(18, 8)]
     public decimal? EstimatedCost { get; set; }
 
+    /// <summary>
+    /// Kullanıcı cevabı akış sırasında durdurdu: Content yarım cevaptır, token/maliyet bilgisi yoktur
+    /// (OpenRouter bunları yalnızca cevap tamamlanınca gönderir).
+    /// </summary>
+    public bool IsStopped { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

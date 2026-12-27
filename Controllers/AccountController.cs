@@ -36,8 +36,15 @@ public class AccountController : Controller
 
         if (!result.Succeeded)
         {
+            var hasDuplicateEmail = result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.DuplicateEmail));
             foreach (var error in result.Errors)
             {
+                // UserName = Email olduğu için aynı e-postada hem DuplicateUserName hem DuplicateEmail döner; teke indirilir.
+                if (hasDuplicateEmail && error.Code == nameof(IdentityErrorDescriber.DuplicateUserName))
+                {
+                    continue;
+                }
+
                 ModelState.AddModelError(string.Empty, error.Description);
             }
             return View(model);

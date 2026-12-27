@@ -483,3 +483,6 @@ $RECYCLE.BIN/
 # Vim temporary swap files
 *.swp
 docs/OpenRouter/chats/
+
+# Yerel DataProtection anahtar dizini
+dp-keys/

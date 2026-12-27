@@ -6,13 +6,14 @@ Modellerin ürettiği yanıtları akış halinde gösterirken arka planda gecikm
 
 ## Özellikler
 
-- Kullanıcı kayıt olur.
-- Openrouter'da hesap açar. Ve api-key ini sisteme yükler. Sistemde şifrelenmiş olarak saklanır.
-- Dilediği modeli seçerek sohbet edebilir.(Normal Mode)
-- Dilediği modelleri seçerek karşılaştırabilir.(Battle Mode)
-- Modelleri karşılaştırırken performansına göre puanlayabilir.
-- Modeller Leaderboard sekmesinde rankına göre sıralanır.
-- ...
+- **Hesap ve API anahtarı:** Kullanıcı kayıt olur, OpenRouter API anahtarını sisteme kaydeder. Anahtar veritabanında şifrelenmiş (ASP.NET Core DataProtection) olarak saklanır ve geçerliliği OpenRouter üzerinden kontrol edilir.
+- **Sohbet (Normal Mod):** Aktif modellerden biri seçilerek çok turlu sohbet yapılır; system prompt, temperature ve max tokens ayarlanabilir. Sohbetler "Sohbetlerim" altında saklanır.
+- **Karşılaştırma (Battle Mode):** Aynı prompt iki modele aynı anda gönderilir, cevaplar yan yana gösterilir. Her cevap için latency, input/output tokens, üretim hızı ve cost hesaplanır.
+- **Kör Mod + Elo:** Model adları gizlenerek karşılaştırma yapılır; kullanıcının oyu (A, B, berabere) ile modellerin Elo puanı güncellenir.
+- **Kralın Tepesi Turnuvası:** Seçilen (veya rastgele belirlenen) modeller sırayla mevcut krala meydan okur; kazanan tahtta kalır, sonda şampiyon belirlenir. Cevap veremeyen model hükmen elenir.
+- **Canlı akış (SSE) ve durdurma:** Model cevapları token token canlı akar; kullanıcı üretimi istediği anda durdurabilir, durdurulan cevap o haliyle kaydedilir.
+- **Sıralama (Leaderboard):** Modeller Elo puanına göre sıralanır; kazanma oranı, maç sayısı, ortalama latency ve cost tablo ve grafiklerle gösterilir.
+- **Admin model senkronizasyonu:** Admin, OpenRouter model kataloğunu tek tıkla senkronize eder; yalnızca metin üreten modeller eklenir, modeller aktif/pasif yapılıp düzenlenebilir.
 
 ## Teknolojiler
 
@@ -51,6 +52,11 @@ DB şifresini ve kullanıcı adını kendinize göre değiştirmek için:
 dotnet user-secrets set "ConnectionStrings:DefaultConnection" "yeni_deger"
 ```
 
+Örnek bir PostgreSQL bağlantı dizesi (yerelde Docker ile çalışan PostgreSQL için):
+```bash
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=promptlab;Username=postgres;Password=postgres"
+```
+
 İlgili DB yi oluşturmak veya güncellemek için:
 ```bash
 dotnet ef database update
@@ -73,7 +79,25 @@ dotnet user-secrets set "AdminUser:Password" "kendi-sifreniz"
 
 Şifre Identity'nin kurallarına uymalı: en az 8 karakter, büyük harf, küçük harf, rakam ve özel karakter. Uymazsa seed hata verir ve hatanın açıklaması terminalde görünür.
 
+#### Sunucu / Docker Deploy: DataProtection Anahtarları
+
+Kullanıcıların OpenRouter API anahtarları DataProtection ile şifrelenir. Şifreleme anahtarları varsayılan olarak çalışan makinenin profil klasöründe tutulur; Docker konteyneri yeniden oluşturulduğunda bu klasör silinir ve **kayıtlı tüm API anahtarları çözülemez hale gelir**.
+
+Bunu önlemek için `DataProtection:KeysPath` ayarına kalıcı bir klasör verin (lokalde boş bırakılırsa varsayılan davranış korunur):
+
+```bash
+# Ortam değişkeni olarak (Docker / sunucu)
+DataProtection__KeysPath=/app/dp-keys
+
+# Docker'da bu klasörü bir volume'e bağlayın
+docker run -v promptlab-dp-keys:/app/dp-keys -e DataProtection__KeysPath=/app/dp-keys ...
+```
+
+Birden fazla sunucu/konteyner aynı veritabanını kullanıyorsa hepsi aynı anahtar klasörünü paylaşmalıdır.
+
 #### Swagger Adresi
+
+Swagger yalnızca Development ortamında açıktır:
 
 ```bash
 http://localhost:PORT/swagger

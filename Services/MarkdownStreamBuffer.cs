@@ -31,6 +31,9 @@ public sealed class MarkdownStreamBuffer
         return MarkdownRenderer.ToHtmlString(_text.ToString());
     }
 
+    /// <summary>O ana kadar biriken ham metin (akış durdurulunca yarım cevabı kaydetmek için).</summary>
+    public string Text => _text.ToString();
+
     /// <summary>Model değiştiğinde (yeniden deneme) birikmiş metni temizler.</summary>
     public void Reset()
     {

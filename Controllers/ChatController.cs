@@ -73,6 +73,7 @@ public class ChatController : Controller
         {
             var resultA = comparison.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.A);
             var resultB = comparison.ComparisonResults.FirstOrDefault(r => r.Slot == ResultSlot.B);
+            var hideModels = comparison.IsBlind && comparison.Vote is null;
             var modelAName = resultA?.ModelCatalog?.DisplayName ?? "Model A";
             var modelBName = resultB?.ModelCatalog?.DisplayName ?? "Model B";
 
@@ -81,9 +82,10 @@ public class ChatController : Controller
                 Id = comparison.Id,
                 Kind = HistoryItemKind.Comparison,
                 Title = BuildComparisonTitle(comparison.UserPrompt),
-                ModelSummary = $"{modelAName} vs {modelBName}",
-                IsFreeOnly = resultA?.ModelCatalog?.IsFree == true && resultB?.ModelCatalog?.IsFree == true,
+                ModelSummary = hideModels ? "Model A vs Model B (Kör mod)" : $"{modelAName} vs {modelBName}",
+                IsFreeOnly = !hideModels && resultA?.ModelCatalog?.IsFree == true && resultB?.ModelCatalog?.IsFree == true,
                 HasError = !string.IsNullOrWhiteSpace(resultA?.Error) || !string.IsNullOrWhiteSpace(resultB?.Error),
+                IsStopped = ComparisonService.IsStopped(resultA) || ComparisonService.IsStopped(resultB),
                 IsPending = (resultA is not null && resultA.Output is null && string.IsNullOrWhiteSpace(resultA.Error))
                             || (resultB is not null && resultB.Output is null && string.IsNullOrWhiteSpace(resultB.Error)),
                 ActivityAt = comparison.CreatedAt
@@ -280,6 +282,7 @@ public class ChatController : Controller
 
         StartEventStream();
         var markdown = new MarkdownStreamBuffer();
+        var completed = false;
 
         try
         {
@@ -295,8 +298,10 @@ public class ChatController : Controller
                         }
                         break;
 
-                    case ChatStreamCompleted completed:
-                        var assistant = completed.Turn.AssistantMessage;
+                    case ChatStreamCompleted done:
+                        // Cevap kaydedildi: bundan sonra bağlantı kopsa bile yarım cevap olarak yeniden kaydedilmez.
+                        completed = true;
+                        var assistant = done.Turn.AssistantMessage;
                         ViewData["ModelName"] = turn.Session.ModelCatalog?.DisplayName;
                         var html = await RenderPartialToStringAsync("_ChatMessage", assistant);
 
@@ -311,9 +316,22 @@ public class ChatController : Controller
                 }
             }
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (Exception) when (ct.IsCancellationRequested)
         {
-            // Kullanıcı sayfadan ayrıldı; yazılacak kimse yok.
+            // Kullanıcı "Durdur"a bastı ya da sayfadan ayrıldı; yazılacak kimse yok.
+            // (İptal, okunan akıştan OperationCanceledException ya da IOException olarak gelebilir.)
+            // O ana kadar gelen yarım cevap "durduruldu" olarak kaydedilir, sohbet buradan devam eder.
+            try
+            {
+                if (!completed)
+                {
+                    await _chat.SaveStoppedTurnAsync(turn, markdown.Text);
+                }
+            }
+            catch (Exception saveEx)
+            {
+                _logger.LogWarning(saveEx, "Durdurulan cevap kaydedilemedi (oturum {SessionId}).", id);
+            }
         }
         catch (OpenRouterException ex)
         {

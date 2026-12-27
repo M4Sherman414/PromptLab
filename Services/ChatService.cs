@@ -181,8 +181,9 @@ public class ChatService
     /// <summary>
     /// Cevabı parça parça döner. Akış başarıyla biterse kullanıcı mesajı ve cevap kaydedilir,
     /// en sonda <see cref="ChatStreamCompleted"/> gelir.
-    /// Akış hatayla biterse ya da kullanıcı sayfadan ayrılırsa hiçbir şey kaydedilmez;
-    /// kullanıcı aynı mesajı tekrar gönderebilir.
+    /// Akış hatayla biterse hiçbir şey kaydedilmez; kullanıcı aynı mesajı tekrar gönderebilir.
+    /// Kullanıcı akışı durdurursa ya da sayfadan ayrılırsa yarım cevabı controller
+    /// <see cref="SaveStoppedTurnAsync"/> ile kaydeder.
     /// </summary>
     public async IAsyncEnumerable<ChatStreamEvent> StreamTurnAsync(
         ChatTurn turn,
@@ -206,10 +207,46 @@ public class ChatService
         }
     }
 
-    private async Task<ChatTurnResult> SaveTurnAsync(ChatTurn turn, OpenRouterChatResult result, CancellationToken ct)
+    private Task<ChatTurnResult> SaveTurnAsync(ChatTurn turn, OpenRouterChatResult result, CancellationToken ct)
+    {
+        var estimatedCost = result.Cost
+            ?? CalculateEstimatedCost(turn.Session.ModelCatalog!, result.PromptTokens, result.CompletionTokens);
+
+        return SaveMessagesAsync(turn, new ChatMessage
+        {
+            Content = result.Content,
+            InputTokens = result.PromptTokens,
+            OutputTokens = result.CompletionTokens,
+            LatencyMs = result.LatencyMs,
+            TimeToFirstTokenMs = result.TimeToFirstTokenMs,
+            EstimatedCost = estimatedCost
+        }, ct);
+    }
+
+    /// <summary>
+    /// Kullanıcı akışı durdurduğunda (ya da sayfadan ayrıldığında) mesajı ve o ana kadar gelen yarım cevabı kaydeder.
+    /// Cevap IsStopped olarak işaretlenir; token, latency ve maliyet bilgisi yoktur, çünkü OpenRouter bunları
+    /// yalnızca cevap tamamlanınca gönderir. Henüz hiç metin gelmediyse hiçbir şey kaydedilmez
+    /// (kullanıcı aynı mesajı tekrar gönderebilir).
+    /// </summary>
+    public async Task<ChatTurnResult?> SaveStoppedTurnAsync(ChatTurn turn, string partialContent)
+    {
+        if (string.IsNullOrWhiteSpace(partialContent))
+        {
+            return null;
+        }
+
+        return await SaveMessagesAsync(turn, new ChatMessage
+        {
+            Content = partialContent,
+            IsStopped = true
+        }, CancellationToken.None);
+    }
+
+    /// <summary>Kullanıcı mesajını ve verilen asistan cevabını oturuma ekleyip kaydeder.</summary>
+    private async Task<ChatTurnResult> SaveMessagesAsync(ChatTurn turn, ChatMessage assistantMessage, CancellationToken ct)
     {
         var session = turn.Session;
-        var model = session.ModelCatalog!;
 
         var userCreatedAt = DateTime.UtcNow;
         var userMessage = new ChatMessage
@@ -226,21 +263,9 @@ public class ChatService
             assistantCreatedAt = userCreatedAt.AddTicks(1);
         }
 
-        var estimatedCost = result.Cost
-            ?? CalculateEstimatedCost(model, result.PromptTokens, result.CompletionTokens);
-
-        var assistantMessage = new ChatMessage
-        {
-            ChatSessionId = session.Id,
-            Role = ChatRole.Assistant,
-            Content = result.Content,
-            InputTokens = result.PromptTokens,
-            OutputTokens = result.CompletionTokens,
-            LatencyMs = result.LatencyMs,
-            TimeToFirstTokenMs = result.TimeToFirstTokenMs,
-            EstimatedCost = estimatedCost,
-            CreatedAt = assistantCreatedAt
-        };
+        assistantMessage.ChatSessionId = session.Id;
+        assistantMessage.Role = ChatRole.Assistant;
+        assistantMessage.CreatedAt = assistantCreatedAt;
 
         if (session.Messages.Count == 0 && session.Title == "Yeni sohbet")
         {

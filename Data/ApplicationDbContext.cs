@@ -19,6 +19,8 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<ModelStat> ModelStats => Set<ModelStat>();
     public DbSet<ChatSession> ChatSessions => Set<ChatSession>();
     public DbSet<ChatMessage> ChatMessages => Set<ChatMessage>();
+    public DbSet<Tournament> Tournaments => Set<Tournament>();
+    public DbSet<TournamentCandidate> TournamentCandidates => Set<TournamentCandidate>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -96,5 +98,55 @@ public class ApplicationDbContext : IdentityDbContext<ApplicationUser>
 
         builder.Entity<ChatMessage>()
             .HasIndex(m => new { m.ChatSessionId, m.CreatedAt });
+
+        // Bir kullanıcının birden çok turnuvası olur.
+        builder.Entity<Tournament>()
+            .HasOne(t => t.User)
+            .WithMany()
+            .HasForeignKey(t => t.UserId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        // Şampiyon olmuş bir model katalogdan silinemez.
+        builder.Entity<Tournament>()
+            .HasOne(t => t.ChampionModel)
+            .WithMany()
+            .HasForeignKey(t => t.ChampionModelId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.Entity<Tournament>()
+            .HasIndex(t => new { t.UserId, t.CreatedAt });
+
+        // Turnuva silinince aday kayıtları da silinir.
+        builder.Entity<TournamentCandidate>()
+            .HasOne(tc => tc.Tournament)
+            .WithMany(t => t.Candidates)
+            .HasForeignKey(tc => tc.TournamentId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        // Turnuvada yer almış bir model silinemez.
+        builder.Entity<TournamentCandidate>()
+            .HasOne(tc => tc.ModelCatalog)
+            .WithMany()
+            .HasForeignKey(tc => tc.ModelId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // Aynı turnuvada bir model ve sıra numarası yalnızca bir kez yer alır.
+        builder.Entity<TournamentCandidate>()
+            .HasIndex(tc => new { tc.TournamentId, tc.ModelId })
+            .IsUnique();
+
+        builder.Entity<TournamentCandidate>()
+            .HasIndex(tc => new { tc.TournamentId, tc.SeedOrder })
+            .IsUnique();
+
+        // Turnuva silinince içindeki maçlar da silinir; tekil karşılaştırmalarda TournamentId null kalır.
+        builder.Entity<Comparison>()
+            .HasOne(c => c.Tournament)
+            .WithMany(t => t.Comparisons)
+            .HasForeignKey(c => c.TournamentId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        builder.Entity<Comparison>()
+            .HasIndex(c => new { c.TournamentId, c.RoundNumber });
     }
 }

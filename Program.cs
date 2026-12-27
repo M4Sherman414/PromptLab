@@ -19,6 +19,7 @@ builder.Services.AddIdentity<ApplicationUser, IdentityRole>(options =>
     options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(5);
     options.Lockout.AllowedForNewUsers = true;
 }).AddEntityFrameworkStores<ApplicationDbContext>()
+.AddErrorDescriber<TurkishIdentityErrorDescriber>()
 .AddDefaultTokenProviders();
 
 builder.Services.ConfigureApplicationCookie(options =>
@@ -41,14 +42,24 @@ builder.Services.AddHttpClient<OpenRouterClient>(client =>
 
 builder.Services.AddScoped<ModelSyncService>();
 
-builder.Services.AddDataProtection()
+var dataProtection = builder.Services.AddDataProtection()
     .SetApplicationName("PromptLab");
+
+// Sunucu/Docker deploy'da anahtarlar konteyner yeniden başlayınca silinmesin diye kalıcı dizin desteği.
+var keysPath = builder.Configuration["DataProtection:KeysPath"];
+if (!string.IsNullOrWhiteSpace(keysPath))
+{
+    Directory.CreateDirectory(keysPath);
+    dataProtection.PersistKeysToFileSystem(new DirectoryInfo(keysPath));
+}
 
 builder.Services.AddMemoryCache();
 builder.Services.AddScoped<ApiKeyService>();
 builder.Services.AddScoped<ChatService>();
 builder.Services.AddScoped<ComparisonService>();
 builder.Services.AddScoped<EloService>();
+builder.Services.AddScoped<TournamentService>();
+builder.Services.AddScoped<LeaderboardService>();
 
 var app = builder.Build();
 
@@ -73,6 +84,13 @@ if (!app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 app.UseStaticFiles();
+
+// API, Swagger ve AJAX istekleri dışında 404 vb. durum kodlarında Türkçe hata ekranı gösterilir.
+app.UseWhen(
+    context => !context.Request.Path.StartsWithSegments("/api")
+               && !context.Request.Path.StartsWithSegments("/swagger")
+               && !string.Equals(context.Request.Headers.XRequestedWith, "XMLHttpRequest", StringComparison.OrdinalIgnoreCase),
+    branch => branch.UseStatusCodePagesWithReExecute("/Home/Error", "?statusCode={0}"));
 
 app.UseRouting();
 app.UseAuthentication();

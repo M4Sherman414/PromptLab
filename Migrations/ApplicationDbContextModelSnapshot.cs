@@ -17,7 +17,7 @@ namespace PromptLab.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -246,6 +246,9 @@ namespace PromptLab.Migrations
                     b.Property<int?>("InputTokens")
                         .HasColumnType("integer");
 
+                    b.Property<bool>("IsStopped")
+                        .HasColumnType("boolean");
+
                     b.Property<int?>("LatencyMs")
                         .HasColumnType("integer");
 
@@ -320,11 +323,17 @@ namespace PromptLab.Migrations
                     b.Property<int?>("MaxTokens")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("RoundNumber")
+                        .HasColumnType("integer");
+
                     b.Property<string>("SystemPrompt")
                         .HasColumnType("text");
 
                     b.Property<double?>("Temperature")
                         .HasColumnType("double precision");
+
+                    b.Property<int?>("TournamentId")
+                        .HasColumnType("integer");
 
                     b.Property<bool>("UseRandomModels")
                         .HasColumnType("boolean");
@@ -340,6 +349,8 @@ namespace PromptLab.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("TournamentId", "RoundNumber");
 
                     b.ToTable("Comparisons");
                 });
@@ -464,6 +475,94 @@ namespace PromptLab.Migrations
                     b.HasKey("ModelId");
 
                     b.ToTable("ModelStats");
+                });
+
+            modelBuilder.Entity("PromptLab.Models.Tournament", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("ChampionModelId")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsBlind")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("MaxTokens")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("SystemPrompt")
+                        .HasColumnType("text");
+
+                    b.Property<double?>("Temperature")
+                        .HasColumnType("double precision");
+
+                    b.Property<bool>("UseRandomModels")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("UserPrompt")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChampionModelId");
+
+                    b.HasIndex("UserId", "CreatedAt");
+
+                    b.ToTable("Tournaments");
+                });
+
+            modelBuilder.Entity("PromptLab.Models.TournamentCandidate", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int?>("EliminatedRound")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ModelId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SeedOrder")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TournamentId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ModelId");
+
+                    b.HasIndex("TournamentId", "ModelId")
+                        .IsUnique();
+
+                    b.HasIndex("TournamentId", "SeedOrder")
+                        .IsUnique();
+
+                    b.ToTable("TournamentCandidates");
                 });
 
             modelBuilder.Entity("PromptLab.Models.UserApiKey", b =>
@@ -616,11 +715,18 @@ namespace PromptLab.Migrations
 
             modelBuilder.Entity("PromptLab.Models.Comparison", b =>
                 {
+                    b.HasOne("PromptLab.Models.Tournament", "Tournament")
+                        .WithMany("Comparisons")
+                        .HasForeignKey("TournamentId")
+                        .OnDelete(DeleteBehavior.Cascade);
+
                     b.HasOne("PromptLab.Models.ApplicationUser", "User")
                         .WithMany()
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Tournament");
 
                     b.Navigation("User");
                 });
@@ -653,6 +759,43 @@ namespace PromptLab.Migrations
                         .IsRequired();
 
                     b.Navigation("ModelCatalog");
+                });
+
+            modelBuilder.Entity("PromptLab.Models.Tournament", b =>
+                {
+                    b.HasOne("PromptLab.Models.ModelCatalog", "ChampionModel")
+                        .WithMany()
+                        .HasForeignKey("ChampionModelId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("PromptLab.Models.ApplicationUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ChampionModel");
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("PromptLab.Models.TournamentCandidate", b =>
+                {
+                    b.HasOne("PromptLab.Models.ModelCatalog", "ModelCatalog")
+                        .WithMany()
+                        .HasForeignKey("ModelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("PromptLab.Models.Tournament", "Tournament")
+                        .WithMany("Candidates")
+                        .HasForeignKey("TournamentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("ModelCatalog");
+
+                    b.Navigation("Tournament");
                 });
 
             modelBuilder.Entity("PromptLab.Models.UserApiKey", b =>
@@ -692,6 +835,13 @@ namespace PromptLab.Migrations
                     b.Navigation("ComparisonResults");
 
                     b.Navigation("Vote");
+                });
+
+            modelBuilder.Entity("PromptLab.Models.Tournament", b =>
+                {
+                    b.Navigation("Candidates");
+
+                    b.Navigation("Comparisons");
                 });
 #pragma warning restore 612, 618
         }

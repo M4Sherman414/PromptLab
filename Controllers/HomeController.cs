@@ -53,14 +53,15 @@ public class HomeController : Controller
         return View(vm);
     }
 
-    public IActionResult Privacy()
-    {
-        return View();
-    }
-
+    // Durum kodu sayfaları (404 vb.) "?statusCode={0}" ile buraya yönlenir.
+    // Exception handler'dan gelindiğinde kod query'de olmaz; o zaman yanıtın kendi kodu (500) kullanılır.
     [ResponseCache(Duration = 0, Location = ResponseCacheLocation.None, NoStore = true)]
-    public IActionResult Error()
+    public IActionResult Error(int? statusCode = null)
     {
-        return View(new ErrorViewModel { RequestId = Activity.Current?.Id ?? HttpContext.TraceIdentifier });
+        return View(new ErrorViewModel
+        {
+            RequestId = Activity.Current?.Id ?? HttpContext.TraceIdentifier,
+            StatusCode = statusCode ?? (Response.StatusCode >= 400 ? Response.StatusCode : null)
+        });
     }
 }
