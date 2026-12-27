@@ -1,5 +1,6 @@
 @using Microsoft.AspNetCore.Identity
 @inject SignInManager<ApplicationUser> SignInManager
+@inject IWebHostEnvironment Env
 <!DOCTYPE html>
 <html lang="tr">
 <head>
@@ -165,7 +166,8 @@
                         </a>
                     </li>
                     <li class="nav-item mb-1">
-                        <a class="nav-link" asp-controller="ApiKey" asp-action="Index">
+                        <a asp-controller="ApiKey" asp-action="Index"
+                           class="nav-link @(currentController == "ApiKey" ? "active" : "")">
                             <i class="bi bi-key fs-5"></i>
                             <span>API anahtarım</span>
                         </a>
@@ -174,17 +176,22 @@
                     {
                         <hr class="my-2 text-secondary opacity-25">
                         <li class="nav-item mb-1">
-                            <a class="nav-link" asp-controller="AdminModels" asp-action="Index">
+                            <a asp-controller="AdminModels" asp-action="Index"
+                               class="nav-link @(currentController == "AdminModels" ? "active" : "")">
                                 <i class="bi bi-sliders fs-5"></i>
                                 <span>Modeller (Admin)</span>
                             </a>
                         </li>
-                        <li class="nav-item mb-1">
-                            <a class="nav-link" href="/swagger" target="_blank" rel="noopener noreferrer">
-                                <i class="bi bi-file-earmark-code fs-5"></i>
-                                <span>API (Swagger)</span>
-                            </a>
-                        </li>
+                        @* Swagger yalnızca Development ortamında açık; production'da link 404'e gitmesin. *@
+                        @if (Env.IsDevelopment())
+                        {
+                            <li class="nav-item mb-1">
+                                <a class="nav-link" href="/swagger" target="_blank" rel="noopener noreferrer">
+                                    <i class="bi bi-file-earmark-code fs-5"></i>
+                                    <span>API (Swagger)</span>
+                                </a>
+                            </li>
+                        }
                     }
                 </ul>
 
